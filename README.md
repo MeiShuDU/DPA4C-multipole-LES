@@ -58,10 +58,11 @@ Verify an applied checkout by running the same command with `--reverse --check`:
 
 ## Established inputs
 
-The only inputs this plugin treats as established are the eight files in
-`examples/`. They are byte-for-byte copies of the four perchlorate campaign
+The only inputs this plugin treats as established are the eight `*.json` files
+in `examples/`. They are byte-for-byte copies of the four perchlorate campaign
 arms and their smoke variants, so each one is a configuration that was actually
-built and run:
+built and run. The other files in `examples/` are nvalchemi runner scripts, not
+training inputs:
 
 | File | Model | Role |
 | --- | --- | --- |

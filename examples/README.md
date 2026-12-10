@@ -1,8 +1,9 @@
 # Established inputs
 
-The `*.json` files in this directory are **byte-for-byte copies** of the inputs
-that the perchlorate campaign actually ran. They are the only inputs this
-plugin treats as established.
+The eight `*.json` files in this directory are **byte-for-byte copies** of the
+inputs that the perchlorate campaign actually ran. They are the only inputs
+this plugin treats as established. The `*.py` files beside them are nvalchemi
+runner scripts, not training inputs.
 
 Do not edit them in place to explore other settings; copy one, change the copy,
 and keep the original as the published record.
