@@ -129,7 +129,8 @@ $$
 
 ## Configuration
 
-Use `examples/water_mace_linear.json` as the complete native DeePMD input example.
+Use the established `examples/dpa4_les_linear_readout.json` as the complete
+native DeePMD input.
 Its tensor settings are
 
 ```json

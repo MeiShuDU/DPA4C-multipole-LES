@@ -1,0 +1,211 @@
+{
+  "model": {
+    "type": "dp_lr_dpa4c_readout",
+    "type_map": [
+      "O",
+      "H",
+      "Au",
+      "Cs",
+      "Ca",
+      "Na",
+      "Cl",
+      "Of"
+    ],
+    "descriptor": {
+      "type": "dpa4c",
+      "rcut": 6.0,
+      "channels": 32,
+      "lmax": 2,
+      "n_radial": 16,
+      "radial_modes": 4,
+      "precision": "float32",
+      "use_amp": true,
+      "seed": 42
+    },
+    "fitting_net": {
+      "type": "ener",
+      "neuron": [
+        192,
+        192,
+        192
+      ],
+      "activation_function": "silu",
+      "precision": "float64",
+      "seed": 1
+    },
+    "long_range": {
+      "charge_net": {
+        "neuron": [
+          32,
+          16
+        ],
+        "activation_function": "silu",
+        "precision": "float64",
+        "seed": 2
+      },
+      "charge_scale": 0.1,
+      "induction_enabled": true,
+      "reciprocal": {
+        "method": "les",
+        "boundary": "periodic",
+        "sigma": 1.0,
+        "dl": 2.0,
+        "remove_self_interaction": true,
+        "norm_factor": 90.4756
+      }
+    },
+    "data_stat_nbatch": 20,
+    "info": {
+      "native_mace_schedule": {
+        "version": 1,
+        "continuation_decay": {
+          "type": "exponential",
+          "start_step": 0,
+          "stop_step": 263000,
+          "start_lr": 0.01,
+          "stop_lr": 1e-05
+        }
+      },
+      "campaign": "perchlorate",
+      "training_labels": [
+        "energy",
+        "force"
+      ],
+      "tensor_supervision": false,
+      "les_multipole_energy": true,
+      "campaign_arm": "dpa4c_les_cg_readout",
+      "dataset_sha256": "fc3fa030817daa87d05a243f5d5a0fecf81abe90b1979beadf01a1419cfcea2b"
+    },
+    "dpa4c_readout": {
+      "enabled": true,
+      "architecture": "cg_mlp",
+      "num_tensor_product_layers": 2,
+      "hidden_irreps": "8x0e + 8x1o + 8x2e",
+      "activation": "norm_gate",
+      "path_normalization": "orthonormal_cg_path_rms",
+      "isotropic_bias": false,
+      "neuron": [
+        64,
+        64
+      ],
+      "precision": "float64",
+      "dipole_scale": 1.0,
+      "polarizability_scale": 0.01
+    }
+  },
+  "learning_rate": {
+    "type": "exp",
+    "start_lr": 0.01,
+    "stop_lr": 1e-05,
+    "decay_steps": 526
+  },
+  "optimizer": {
+    "type": "Adam",
+    "adam_beta1": 0.9,
+    "adam_beta2": 0.999,
+    "weight_decay": 0.0
+  },
+  "loss": {
+    "type": "ener",
+    "start_pref_e": 1.0,
+    "limit_pref_e": 1.0,
+    "start_pref_f": 100.0,
+    "limit_pref_f": 100.0,
+    "start_pref_v": 0.0,
+    "limit_pref_v": 0.0,
+    "intensive_ener_virial": true
+  },
+  "training": {
+    "training_data": {
+      "systems": [
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca0Cl9O155H238Na9",
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca1Cl2O70H124Na0",
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca1Cl3O73H122Na1",
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca1Cl4O76H120Na2",
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca1Cl5O79H118Na3",
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca1Cl6O82H116Na4",
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca1Cl7O85H114Na5",
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca2Cl11O161H234Na7",
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca2Cl4O140H248Na0",
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca2Cl4O76H120Na0",
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca2Cl5O79H118Na1",
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca2Cl6O82H116Na2",
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca2Cl8O88H112Na4",
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca2Cl9O91H110Na5",
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca3Cl10O94H108Na4",
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca3Cl6O82H116Na0",
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca3Cl7O85H114Na1",
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca3Cl8O88H112Na2",
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca3Cl9O91H110Na3",
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca4Cl10O94H108Na2",
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca4Cl8O88H112Na0",
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca4Cl9O91H110Na1",
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca5Cl10O158H236Na0",
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca5Cl10O94H108Na0",
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca5Cl15O173H226Na5",
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca7Cl16O176H224Na2"
+      ],
+      "batch_size": 4,
+      "sys_probs": [
+        0.006175771971496437,
+        0.026128266033254157,
+        0.03515439429928741,
+        0.04133016627078385,
+        0.0508313539192399,
+        0.07505938242280286,
+        0.0665083135391924,
+        0.00665083135391924,
+        0.010926365795724466,
+        0.04133016627078385,
+        0.03705463182897862,
+        0.0498812351543943,
+        0.05890736342042755,
+        0.0688836104513064,
+        0.052731591448931116,
+        0.04180522565320665,
+        0.04275534441805225,
+        0.04228028503562945,
+        0.047980997624703085,
+        0.026128266033254157,
+        0.033729216152019,
+        0.07838479809976247,
+        0.009026128266033254,
+        0.039904988123515436,
+        0.004750593824228029,
+        0.005700712589073635
+      ]
+    },
+    "validation_data": {
+      "systems": [
+        "/root/app/deepmd-les/bulk-dipole-dataset-no-init-large-CUTOFF/Ca2Cl7O85H114Na3"
+      ],
+      "batch_size": 4,
+      "sys_probs": [
+        1.0
+      ],
+      "numb_btch": 1
+    },
+    "numb_steps": 263000,
+    "seed": 1,
+    "disp_file": "lcurve.out",
+    "disp_freq": 50,
+    "save_freq": 526,
+    "save_ckpt": "model.ckpt",
+    "max_ckpt_keep": 3,
+    "enable_ema": true,
+    "ema_decay": 0.99,
+    "enable_compile": false,
+    "enable_tf32": true,
+    "gradient_max_norm": 10.0
+  },
+  "validating": {
+    "full_validation": false,
+    "ema_full_validation": true,
+    "validation_freq": 526,
+    "full_val_start": 0,
+    "validation_metric": "F:RMSE",
+    "save_best": true,
+    "max_best_ckpt": 1,
+    "full_val_file": "val.log"
+  }
+}

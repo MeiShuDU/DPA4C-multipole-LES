@@ -383,10 +383,11 @@ The existing energy, force, virial, SR/LR decomposition, quadrupole, and charge-
 
 ## 9. Configuration, Persistence, and Staging
 
-The complete example is [examples/water_native_tensor.json](examples/water_native_tensor.json).
+The shipped established inputs in `examples/` use the linear readout, not this
+native mode, so the block below is the reference configuration rather than a
+file.
 Its native heads use `[120,120,120]`, float64, full-matrix polar fitting, and alpha output scale `0.01`.
-The complete example passes DeePMD input normalization and constructs a `DPA4LESModel` with actual `DipoleFitting` and `PolarFitting` modules and 509,685 trainable parameters.
-Dataset paths in the example are placeholders and its training budget is an example, not a newly launched campaign.
+That configuration passes DeePMD input normalization and constructs a `DPA4LESModel` with actual `DipoleFitting` and `PolarFitting` modules and 509,685 trainable parameters.
 The production LES splitting parameters should be selected and kept consistent with the campaign.
 
 ```json
@@ -448,7 +449,7 @@ It does not implement a new automatic epoch-stage scheduler.
 | `deepmd_dpa4_les/model.py` | Shared basis capture, head evaluation, LES coupling, force/virial assembly, observables, and persistence |
 | `tests/test_native_tensor.py` | Native-specific mathematical, gradient, mask, staging, and persistence checks |
 | `scripts/smoke_train.py` | End-to-end CLI training, checkpoint/EMA/ASE reload, and gradient diagnostics |
-| `examples/water_native_tensor.json` | Normalizable native-mode E/F input |
+| `examples/dpa4_les_linear_readout.json` | Established E/F input using the linear readout |
 
 No CACE, deepmd-lr, or LES kernel source is modified by this implementation.
 The DeePMD Python source patch is active in the local editable installation and requires no C++ rebuild.

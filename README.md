@@ -56,16 +56,41 @@ The `nvalchemi-toolkit-ops` extra for PyTorch is not requested; the reference en
 Without it, `deepmd-lr` rejects any input carrying `charge_scale` in strict schema mode, and this plugin's scalar and multipole models cannot build.
 Verify an applied checkout by running the same command with `--reverse --check`: it succeeds only when the patch is already in place.
 
-## Configuration
+## Established inputs
 
-See `examples/water_multipole.json` for a multipole LES E/F training input.
-The existing `examples/water.json` retains the reference scalar PME backend.
-Replace the dataset paths, select descriptor capacity and neighbor limits for the dataset, and converge the reciprocal resolution for the intended cell before a campaign.
-The example is a starting configuration, not a converged training recipe.
+The only inputs this plugin treats as established are the eight files in
+`examples/`. They are byte-for-byte copies of the four perchlorate campaign
+arms and their smoke variants, so each one is a configuration that was actually
+built and run:
+
+| File | Model | Role |
+| --- | --- | --- |
+| `dpa4_les_linear_readout.json` | `dpa4_les` | Primary DPA4 arm; drives the production MD |
+| `dpa4_les_linear_readout_smoke.json` | `dpa4_les` | Two-step variant of the same architecture |
+| `dpa4c_les_cg_readout.json` | `dp_lr_dpa4c_readout` | DPA4C descriptor with the `cg_mlp` readout |
+| `dpa4c_les_cg_readout_smoke.json` | `dp_lr_dpa4c_readout` | Two-step variant of the CG arm |
+| `dpa4c_les_multipole_readout.json` | `dp_lr_dpa4c_readout` | Same model, default `scalar_gated` readout |
+| `dpa4c_les_multipole_readout_smoke.json` | `dp_lr_dpa4c_readout` | Two-step variant of the scalar-gated arm |
+| `dpa4_polar_bypass.json` | `dpa4_polar` | Standalone polarizability model, no energy head |
+| `dpa4_polar_bypass_smoke.json` | `dpa4_polar` | Twenty-step smoke of the polar arm |
+
+`examples/README.md` records the campaign `input.json` each file was copied
+from, the full SHA-256 of every copy, the settings the four arms share, and what
+distinguishes the smoke variants. The dataset paths inside them are absolute
+perchlorate cluster paths, so they are records of what was run rather than
+portable starting configs; copy one and change the copy instead of editing it.
+
+Everything else in this README, including the schema snippets for the scalar
+backends, the native tensor heads, and the `explicit_l2` polarizability
+representation, documents supported configuration space. Those variants are
+covered by the regression suite but do not have a shipped established input.
 
 ```bash
-dp --pt-expt train examples/water_multipole.json
+dp --pt-expt train examples/dpa4_les_linear_readout.json
 ```
+
+Replace the dataset paths, select descriptor capacity and neighbor limits for the dataset, and converge the reciprocal resolution for the intended cell before a campaign.
+The perchlorate settings are one converged recipe for one dataset, not a universal one.
 
 The `descriptor.type` and `fitting_net.type` default to `dpa4` and `dpa4_ener` when omitted.
 The original `pme`, `ewald`, and `isolated` methods retain deepmd-lr's schema and meaning.
@@ -212,7 +237,8 @@ Use `git apply --reverse --check` with the same patch to verify an already patch
 An editable DeePMD installation uses this Python-only change without rebuilding C++.
 Selecting native heads on an unpatched descriptor raises an explicit error.
 
-The complete example is `examples/water_native_tensor.json`.
+The `examples/` inputs all use the linear readout, not this native mode, so this
+section is the reference for it.
 Replace the legacy `multipole_net` / `alpha_net` blocks with the following configuration:
 
 ```json
@@ -332,7 +358,10 @@ The new interface is graph-native; the upstream dense `call` interface is unchan
 
 Set `model.long_range.tensor_fitting.polarizability.representation` to `"explicit_l2"` and retain a final descriptor degree of at least two to use the scalar-gated STF head in `deepmd_dpa4_les/l2_fitting.py`.
 The default `"native"` representation preserves native `PolarFitting` over Cartesian `l=1` channels.
-See [examples/water_explicit_l2.json](examples/water_explicit_l2.json) for an E/F-only input.
+The `explicit_l2` path has no shipped established input; switch
+`tensor_fitting.polarizability.representation` in a copy of
+[examples/dpa4_les_linear_readout.json](examples/dpa4_les_linear_readout.json)
+to try it, or run the CLI smoke below.
 The explicit head predicts one isotropic scalar and one invariant gate per `l=2` channel, with one shared gate across its five angular components.
 `fit_diag`, `shift_diag`, and `scale` describe the native fitter and have no separate meaning for this head; normalized defaults are accepted, while nondefault values are rejected.
 Both representations support the existing optional positive-definite transform, type masks, output scaling, and checkpoint paths.
@@ -340,7 +369,8 @@ Both representations support the existing optional positive-definite transform, 
 The [runtime implementation and recovery report](DPA4_L2_RUNTIME_IMPLEMENTATION.md) records the tensor mathematics, audit resolution, source recovery, and validation.
 The [MACE-style readout implementation report](DPA4_EQUIVARIANT_LINEAR_READOUT.md) documents the implemented direct `l=1` dipole, direct `l=0+2` alpha, and complete MACE `l=0+1+2` alpha paths.
 Use `tensor_fitting.dipole.representation: "equivariant_linear"` with `tensor_fitting.polarizability.representation: "mace_linear"` for the matched MACE construction.
-See [water_mace_linear.json](examples/water_mace_linear.json) for a complete E/F-only input.
+This is exactly what the established [examples/dpa4_les_linear_readout.json](examples/dpa4_les_linear_readout.json)
+ships, so that file is the complete reference for it.
 The tensor heads use channel mixing with no deep MLP; the full MACE alpha includes a nonlinear vector outer-product branch.
 Actual MACE classes are compared on identical features, matched weights, and feature gradients in `tests/test_linear_readout.py`.
 The new readouts pass O(3) tests on correctly transformed features; the integrated DPA4 model passes proper rotations, while activated DPA4 vector/l=2 features fail the separate improper-rotation probe.

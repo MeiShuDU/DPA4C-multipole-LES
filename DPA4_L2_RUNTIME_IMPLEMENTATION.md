@@ -35,7 +35,7 @@ The old [source diff](patches/dpa4-vector-basis.patch) is historical and must no
 | [register.py](deepmd_dpa4_les/register.py) | Automatic runtime patch activation. |
 | [argcheck.py](deepmd_dpa4_les/argcheck.py) | Configuration field registration. |
 | [test_tensor_features.py](tests/test_tensor_features.py) | Interface, general rotations, gradients, finite differences, masks through integration, and reload checks. |
-| [water_explicit_l2.json](examples/water_explicit_l2.json) | E/F-only training example for the new path. |
+| [examples/dpa4_les_linear_readout.json](examples/dpa4_les_linear_readout.json) | Established E/F input; the `explicit_l2` path is enabled on a copy. |
 
 ## Named descriptor interface
 

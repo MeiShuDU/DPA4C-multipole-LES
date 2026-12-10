@@ -3,6 +3,7 @@
 import copy
 import importlib.metadata
 import json
+from pathlib import Path
 
 import pytest
 import torch
@@ -249,11 +250,24 @@ def test_refuse_partial_hessian_and_born_and_compression():
         model(coord, atype, box=cell)
 
 
-def test_example_schema():
-    from pathlib import Path
+ESTABLISHED_EXAMPLES = (
+    "dpa4_les_linear_readout.json",
+    "dpa4_les_linear_readout_smoke.json",
+    "dpa4c_les_cg_readout.json",
+    "dpa4c_les_cg_readout_smoke.json",
+    "dpa4c_les_multipole_readout.json",
+    "dpa4c_les_multipole_readout_smoke.json",
+    "dpa4_polar_bypass.json",
+    "dpa4_polar_bypass_smoke.json",
+)
 
-    path = Path(__file__).parents[1] / "examples" / "water.json"
+
+@pytest.mark.parametrize("name", ESTABLISHED_EXAMPLES)
+def test_established_examples_normalize_and_build(name):
+    """Every shipped example must normalize and construct its declared model."""
+    path = Path(__file__).parents[1] / "examples" / name
     with path.open() as stream:
         data = json.load(stream)
     out = normalize(update_deepmd_input(data, warning=False))
-    assert out["model"]["type"] == "dpa4_les"
+    assert out["model"]["type"] == data["model"]["type"]
+    assert get_model(out["model"]).model_def_script is not None

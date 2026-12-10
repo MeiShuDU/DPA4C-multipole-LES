@@ -9,6 +9,58 @@ from pathlib import Path
 
 import numpy as np
 
+# The synthetic CLI smoke is deliberately not one of the campaign inputs in
+# ``examples/``: those reference the perchlorate dataset by absolute path and
+# a 263,000-update budget, while this script writes its own six-atom water
+# frames and runs three steps. Keeping the base inline avoids implying that a
+# shipped example is meant to be edited in place.
+SYNTHETIC_BASE = {
+    "model": {
+        "type": "dpa4_les",
+        "type_map": ["O", "H"],
+        "descriptor": {"type": "dpa4"},
+        "fitting_net": {"type": "dpa4_ener", "precision": "float64", "seed": 1},
+        "long_range": {
+            "charge_net": {
+                "neuron": [32, 16],
+                "activation_function": "silu",
+                "precision": "float64",
+                "seed": 2,
+            },
+            "reciprocal": {"method": "ewald", "alpha": 0.4},
+        },
+    },
+    "learning_rate": {
+        "type": "exp",
+        "start_lr": 0.001,
+        "stop_lr": 1e-6,
+        "decay_steps": 500,
+    },
+    "loss": {
+        "type": "ener",
+        "start_pref_e": 0.02,
+        "limit_pref_e": 1.0,
+        "start_pref_f": 1000.0,
+        "limit_pref_f": 1.0,
+    },
+    "training": {
+        "training_data": {"systems": ["data/train"], "batch_size": 1},
+        "validation_data": {
+            "systems": ["data/valid"],
+            "batch_size": 1,
+            "numb_btch": 1,
+        },
+        "numb_steps": 100000,
+        "seed": 3,
+        "disp_file": "lcurve.out",
+        "disp_freq": 100,
+        "save_freq": 1000,
+        "save_ckpt": "model.ckpt",
+        "enable_ema": True,
+        "ema_decay": 0.999,
+    },
+}
+
 
 def write_dataset(path, coordinates, reference, cell):
     path.mkdir(parents=True)
@@ -62,8 +114,7 @@ def main():
     }.items():
         os.environ[key] = value
 
-    root = Path(__file__).resolve().parents[1]
-    config = json.loads((root / "examples" / "water.json").read_text())
+    config = json.loads(json.dumps(SYNTHETIC_BASE))
     config["model"]["descriptor"].update(
         {
             "sel": 20,

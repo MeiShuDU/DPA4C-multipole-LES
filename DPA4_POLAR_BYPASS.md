@@ -6,7 +6,8 @@
 
 ## 配置
 
-可运行的配置结构见 `examples/water_polar.json`；其中的数据路径与训练预算只是示例，需按实际 campaign 设置。
+established 的完整输入是 `examples/dpa4_polar_bypass.json`（逐字来自 perchlorate campaign 的正式跑），`examples/dpa4_polar_bypass_smoke.json` 是它的 GPU 冒烟变体。
+下面只摘出模型与 loss 的关键字段；数据路径是绝对路径，换数据集时复制一份再改副本。
 使用安装了本插件的 DeePMD-kit 3.2.0 `pt_expt` 环境运行：
 
 ```bash

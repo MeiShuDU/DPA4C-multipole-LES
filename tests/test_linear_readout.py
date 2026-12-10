@@ -404,7 +404,11 @@ def test_mace_branch_selection_and_batched_inference(irreps):
 
 
 def test_linear_example_validates_and_builds():
-    path = Path(__file__).resolve().parents[1] / "examples" / "water_mace_linear.json"
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "examples"
+        / "dpa4_les_linear_readout.json"
+    )
     cfg = normalized(json.loads(path.read_text())["model"])
     model = get_model(cfg)
     assert isinstance(model.multipole_fitting, DPA4L1LinearDipoleFitting)
