@@ -1,0 +1,165 @@
+"""DeepMD descriptor adapters for CACE atomistic batches."""
+
+import inspect
+
+import torch
+from deepmd.pt.model.descriptor.se_a import DescrptSeA
+from deepmd.pt.utils import env
+from deepmd.pt.utils.nlist import extend_input_and_build_neighbor_list
+
+DESCRIPTOR_TYPES = ("se_a", "dpa4")
+
+
+def build_descriptor(config, type_map=None):
+    options = dict(config)
+    kind = options.pop("type", "se_a")
+    if kind == "se_a":
+        return DescrptSeA(**options)
+    if kind != "dpa4":
+        raise ValueError(f"unsupported DeepMD descriptor {kind!r}; choose {DESCRIPTOR_TYPES}")
+    try:
+        from deepmd.pt.model.descriptor.sezm import DescrptSeZM
+    except ImportError as exc:
+        raise ImportError(
+            "DPA4 requires the separate DeePMD-kit 3.2.0 environment; "
+            "see environments/dpa4/README.md"
+        ) from exc
+    # SeZM accepts **kwargs, so reject misspelled bridge options explicitly.
+    unknown = set(options) - set(inspect.signature(DescrptSeZM.__init__).parameters)
+    if unknown:
+        raise ValueError("unknown DPA4 descriptor option(s): " + ", ".join(sorted(unknown)))
+    if type_map is not None:
+        if options.get("ntypes", len(type_map)) != len(type_map):
+            raise ValueError("DPA4 descriptor.ntypes must match model.type_map")
+        if options.get("type_map", list(type_map)) != list(type_map):
+            raise ValueError("DPA4 descriptor.type_map must match model.type_map")
+        options.setdefault("ntypes", len(type_map))
+        options.setdefault("type_map", list(type_map))
+    options.setdefault("random_gamma", False)
+    return DescrptSeZM(**options)
+
+
+def compute_descriptor_stats(descriptor, systems, batch_size=1):
+    if batch_size < 1:
+        raise ValueError("descriptor statistics batch_size must be positive")
+
+    samples = []
+    for system in systems:
+        nframes = int(system["coord"].shape[0])
+        for start in range(0, nframes, batch_size):
+            stop = min(start + batch_size, nframes)
+            sample = {}
+            for key, value in system.items():
+                if torch.is_tensor(value) and key in ("coord", "atype", "box"):
+                    value = value[start:stop]
+                    dtype = (
+                        env.GLOBAL_PT_FLOAT_PRECISION
+                        if key in ("coord", "box") else value.dtype
+                    )
+                    value = value.to(device=env.DEVICE, dtype=dtype)
+                sample[key] = value
+            samples.append(sample)
+    descriptor.compute_input_stats(samples)
+    return descriptor
+
+
+class DeepmdSeAInput(torch.nn.Module):
+    """Translate a CACE graph batch into DeepMD se_a input and node features."""
+
+    def __init__(self, descriptor, type_map, output_key="node_feats",
+                 rotation_key="node_rotation"):
+        super().__init__()
+        self.descriptor = descriptor
+        self.type_map = tuple(type_map)
+        self.output_key = output_key
+        self.rotation_key = rotation_key
+
+        from ase.data import atomic_numbers
+
+        lut = torch.full((max(atomic_numbers.values()) + 1,), -1, dtype=torch.long)
+        for symbol, atomic_number in atomic_numbers.items():
+            if symbol in self.type_map:
+                lut[atomic_number] = self.type_map.index(symbol)
+        self.register_buffer("z_to_type", lut, persistent=False)
+
+    def forward(self, data, compute_stress=False, compute_virials=False):
+        del compute_stress, compute_virials
+        positions = data["positions"]
+        batch = data["batch"]
+        cells = data["cell"].reshape(-1, 3, 3)
+        atomic_types = self.z_to_type[data["atomic_numbers"].long()]
+        if bool((atomic_types < 0).any()):
+            raise ValueError(f"batch contains elements outside type_map {self.type_map}")
+
+        features = []
+        rotations = []
+        precision = env.GLOBAL_PT_FLOAT_PRECISION
+        for frame_index in torch.unique(batch, sorted=True):
+            mask = batch == frame_index
+            coord = positions[mask].reshape(1, -1, 3).to(precision)
+            atype = atomic_types[mask].reshape(1, -1)
+            box = cells[frame_index].reshape(1, 9).to(precision)
+            ext_coord, ext_atype, mapping, nlist = extend_input_and_build_neighbor_list(
+                coord,
+                atype,
+                self.descriptor.get_rcut(),
+                self.descriptor.get_sel(),
+                mixed_types=self.descriptor.mixed_types(),
+                box=box,
+            )
+            descriptor_output, rotation, _, _, _ = self.descriptor(
+                ext_coord, ext_atype, nlist, mapping
+            )
+            features.append(descriptor_output.reshape(-1, descriptor_output.shape[-1]))
+            if rotation is not None:
+                rotations.append(rotation.reshape(-1, rotation.shape[-2], 3))
+
+        data[self.output_key] = torch.cat(features, dim=0).to(positions.dtype)
+        if rotations:
+            data[self.rotation_key] = torch.cat(rotations, dim=0).to(positions.dtype)
+        return data
+
+
+class DeepmdDPA4Input(DeepmdSeAInput):
+    """Use the complete CACE periodic graph in DPA4's sparse edge interface.
+
+    Graphs can have different numbers of atoms: their disconnected union is one
+    node set for DPA4, while the CACE heads keep the original graph assignments.
+    The graph must have been constructed with at least the descriptor cutoff.
+    """
+
+    def forward(self, data, compute_stress=False, compute_virials=False):
+        del compute_stress, compute_virials
+        positions = data["positions"]
+        atomic_types = self.z_to_type[data["atomic_numbers"].long()]
+        if bool((atomic_types < 0).any()):
+            raise ValueError(f"batch contains elements outside type_map {self.type_map}")
+        i, j = data["edge_index"]
+        vectors = positions[j] - positions[i] + data["shifts"]
+        keep = vectors.detach().square().sum(-1) < self.descriptor.get_rcut() ** 2
+        # CACE vectors point i -> j. DPA4 wants neighbor -> center indices,
+        # paired with center -> neighbor vectors, hence the index reversal.
+        edge_index = torch.stack((j[keep], i[keep]))
+        return_l2 = bool(getattr(self, "return_tensor_l2", False))
+        outputs = self.descriptor.forward_with_edges(
+            extended_coord=positions.unsqueeze(0),
+            extended_atype=atomic_types.unsqueeze(0),
+            edge_index=edge_index,
+            edge_vec=vectors[keep],
+            edge_mask=torch.ones_like(i[keep], dtype=torch.bool),
+            **({"return_tensor_l2": True} if return_l2 else {}),
+        )
+        descriptor_output = outputs[0]
+        data[self.output_key] = descriptor_output.squeeze(0).to(positions.dtype)
+        if return_l2:
+            data["dpa4_tensor_l2"] = outputs[2].squeeze(0).to(positions.dtype)
+        return data
+
+    def enable_tensor_l2(self):
+        """Request named l=2 channels from the shared DPA4 trunk pass."""
+        if self.descriptor.node_readout_dim < 9:
+            raise ValueError("DPA4 l=2 fitting requires final node degree l >= 2")
+        from deepmd_dpa4_les.tensor_features import install_pt_l2_patch
+
+        install_pt_l2_patch()
+        self.return_tensor_l2 = True

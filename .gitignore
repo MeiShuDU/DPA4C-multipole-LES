@@ -1,0 +1,14 @@
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+smoke-output/
+
+# local run artifacts
+les.log
+out.json
+input_v2_compat.json
+checkpoint
+smoke_linear_readout/

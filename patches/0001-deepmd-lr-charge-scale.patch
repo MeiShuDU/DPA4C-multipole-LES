@@ -1,0 +1,71 @@
+diff --git a/deepmd_lr/argcheck.py b/deepmd_lr/argcheck.py
+index e8bac9b..9822b12 100644
+--- a/deepmd_lr/argcheck.py
++++ b/deepmd_lr/argcheck.py
+@@ -362,7 +362,18 @@ def _long_range_args() -> Argument:
+     return Argument(
+         LONG_RANGE_KEY,
+         dict,
+-        [charge_net, reciprocal, charge_filter],
++        [
++            charge_net,
++            reciprocal,
++            charge_filter,
++            Argument(
++                "charge_scale",
++                float,
++                optional=True,
++                default=1.0,
++                doc="Charge head output scale before total-charge projection.",
++            ),
++        ],
+         optional=True,
+         default=None,
+         doc="The long-range electrostatic term. Omit for a pure short-range "
+diff --git a/deepmd_lr/model/lr_model.py b/deepmd_lr/model/lr_model.py
+index 4a9b1de..1264b5a 100644
+--- a/deepmd_lr/model/lr_model.py
++++ b/deepmd_lr/model/lr_model.py
+@@ -217,6 +217,7 @@ class LongRangeEnergyModel(EnergyModel):
+         # `state_dict()`, and are picked up by the optimizer.
+         self.charge_fitting = charge_fitting
+         self.long_range_energy = long_range_energy
++        self.charge_scale = 1.0
+         #: Also return Born effective charge tensors from `forward`. Off by
+         #: default because it costs an extra backward pass per call, and only
+         #: a field simulation needs them. Set it on the model, not in the
+@@ -458,6 +459,9 @@ class LongRangeEnergyModel(EnergyModel):
+             long_range_energy=long_range_energy,
+         )
+         model.trained_charge_filter = trained_filter
++        model.charge_scale = block.get("charge_scale", 1.0)
++        if not math.isfinite(model.charge_scale) or model.charge_scale <= 0:
++            raise ValueError("charge_scale must be finite and positive")
+         model.model_def_script = json.dumps(model_params)
+         return model
+ 
+@@ -655,7 +659,7 @@ class LongRangeEnergyModel(EnergyModel):
+         raw = self.charge_fitting.call_graph(features, atype_flat, gr=rot_mat)[
+             "charge"
+         ]
+-        raw = raw.reshape(nf, nloc)
++        raw = raw.reshape(nf, nloc) * self.charge_scale
+         total = (
+             charge_spin[:, 0].to(raw.dtype)
+             if charge_spin is not None
+@@ -1260,6 +1264,7 @@ class LongRangeEnergyModel(EnergyModel):
+             data[LONG_RANGE_KEY] = {
+                 "charge_net": self.charge_fitting.serialize(),
+                 RECIPROCAL_KEY: self.long_range_energy.serialize(),
++                "charge_scale": self.charge_scale,
+             }
+             if self.trained_charge_filter is not None:
+                 data[LONG_RANGE_KEY]["charge_filter"] = list(self.trained_charge_filter)
+@@ -1281,4 +1286,7 @@ class LongRangeEnergyModel(EnergyModel):
+             model.trained_charge_filter = check_charge_filter(
+                 block.get("charge_filter")
+             )
++            model.charge_scale = block.get("charge_scale", 1.0)
++            if not math.isfinite(model.charge_scale) or model.charge_scale <= 0:
++                raise ValueError("charge_scale must be finite and positive")
+         return model

@@ -1,0 +1,53 @@
+{
+  "model": {
+    "type": "dpa4_les",
+    "type_map": ["O", "H"],
+    "descriptor": {
+      "type": "dpa4",
+      "sel": 120,
+      "rcut": 6.0,
+      "channels": 32,
+      "n_radial": 8,
+      "lmax": 2,
+      "mmax": 2,
+      "n_blocks": 2,
+      "precision": "float64",
+      "seed": 20261028
+    },
+    "fitting_net": {"type": "dpa4_ener", "precision": "float64", "seed": 1},
+    "long_range": {
+      "charge_net": {
+        "neuron": [32, 16],
+        "activation_function": "silu",
+        "precision": "float64",
+        "seed": 2
+      },
+      "reciprocal": {
+        "method": "pme",
+        "alpha": 0.4,
+        "mesh_dimensions": [24, 24, 24],
+        "spline_order": 6
+      }
+    }
+  },
+  "learning_rate": {"type": "exp", "start_lr": 0.001, "stop_lr": 1e-6, "decay_steps": 500},
+  "loss": {
+    "type": "ener",
+    "start_pref_e": 0.02,
+    "limit_pref_e": 1.0,
+    "start_pref_f": 1000.0,
+    "limit_pref_f": 1.0
+  },
+  "training": {
+    "training_data": {"systems": ["data/train"], "batch_size": 1},
+    "validation_data": {"systems": ["data/valid"], "batch_size": 1, "numb_btch": 1},
+    "numb_steps": 100000,
+    "seed": 3,
+    "disp_file": "lcurve.out",
+    "disp_freq": 100,
+    "save_freq": 1000,
+    "save_ckpt": "model.ckpt",
+    "enable_ema": true,
+    "ema_decay": 0.999
+  }
+}

@@ -1,0 +1,317 @@
+"""DPA4 bridge contracts against the upstream descriptor and physical symmetries."""
+
+import pytest
+import torch
+from ase import Atoms
+from cace.data import AtomicData
+from cace.tools import torch_geometric
+from deepmd.pt.utils.nlist import extend_input_and_build_neighbor_list
+from deepmd_cace.descriptor import DeepmdDPA4Input, build_descriptor
+from deepmd_cace.model import DPA4L2AlphaHead, build_model, load_checkpoint
+
+
+def descriptor_config():
+    return {
+        "type": "dpa4",
+        "rcut": 3.0,
+        "sel": 32,
+        "channels": 8,
+        "n_radial": 4,
+        "lmax": 1,
+        "mmax": 1,
+        "n_blocks": 2,
+        "mixing_layers": 2,
+        "precision": "float64",
+        "use_amp": False,
+        "random_gamma": False,
+        "seed": 7,
+    }
+
+
+def active_descriptor(config):
+    descriptor = build_descriptor(config, ["O", "H"])
+    if config["type"] == "dpa4":
+        # DPA4 zero-initializes readouts; activate them to test geometry response.
+        with torch.no_grad():
+            for parameter in descriptor.parameters():
+                parameter.add_(0.03 * torch.randn_like(parameter))
+    return descriptor
+
+
+def water():
+    # The first water straddles the boundary, exercising periodic edge shifts.
+    return Atoms(
+        "OHHOHH",
+        positions=[
+            [7.7, 1.0, 1.0],
+            [0.6, 1.1, 1.0],
+            [7.4, 1.9, 1.1],
+            [2.2, 2.0, 1.4],
+            [3.1, 2.1, 1.4],
+            [1.9, 2.9, 1.5],
+        ],
+        cell=[8, 8, 8],
+        pbc=True,
+    )
+
+
+def batch(*frames):
+    return torch_geometric.Batch.from_data_list(
+        [AtomicData.from_atoms(frame, cutoff=3.0) for frame in frames]
+    ).to_dict()
+
+
+def model_config(kind="dpa4", long_range=True):
+    descriptor = (
+        descriptor_config()
+        if kind == "dpa4"
+        else {
+            "type": "se_a",
+            "rcut": 3.0,
+            "rcut_smth": 0.5,
+            "sel": [16, 32],
+            "neuron": [8, 16],
+            "axis_neuron": 4,
+            "precision": "float64",
+            "seed": 7,
+        }
+    )
+    return {
+        "type_map": ["O", "H"],
+        "descriptor": descriptor,
+        "fitting_net": {"n_layers": 2, "n_hidden": [8], "add_linear_nn": True},
+        "long_range": {
+            "enabled": long_range,
+            "charge_net": {"n_layers": 2, "n_hidden": [8]},
+            "ewald": {"dl": 2.0, "sigma": 1.0, "remove_self_interaction": False},
+        },
+    }
+
+
+@pytest.fixture(autouse=True)
+def precision():
+    previous = torch.get_default_dtype()
+    torch.set_default_dtype(torch.float64)
+    torch.manual_seed(12)
+    yield
+    torch.set_default_dtype(previous)
+
+
+def test_sparse_matches_native_periodic_descriptor_and_gradient():
+    atoms = water()
+    descriptor = active_descriptor(descriptor_config()).eval()
+    data = batch(atoms)
+    data["positions"].requires_grad_(True)
+    actual = DeepmdDPA4Input(descriptor, ["O", "H"])(data)["node_feats"]
+    coord = data["positions"].unsqueeze(0)
+    atype = torch.tensor([[0, 1, 1, 0, 1, 1]])
+    ext_coord, ext_atype, mapping, nlist = extend_input_and_build_neighbor_list(
+        coord,
+        atype,
+        3.0,
+        descriptor.get_sel(),
+        mixed_types=True,
+        box=data["cell"].reshape(1, 9),
+    )
+    expected = descriptor(ext_coord, ext_atype, nlist, mapping)[0].squeeze(0)
+    torch.testing.assert_close(actual, expected, rtol=1e-9, atol=1e-10)
+    grad_actual = torch.autograd.grad(
+        actual.square().sum(), data["positions"], retain_graph=True
+    )[0]
+    grad_expected = torch.autograd.grad(expected.square().sum(), data["positions"])[0]
+    assert grad_actual.abs().max() > 1e-8
+    torch.testing.assert_close(grad_actual, grad_expected, rtol=1e-8, atol=1e-9)
+
+
+def test_variable_size_batch_matches_individual_graphs():
+    descriptor = active_descriptor(descriptor_config()).eval()
+    adapter = DeepmdDPA4Input(descriptor, ["O", "H"])
+    first, second = water(), water()[:3]
+    actual = adapter(batch(first, second))["node_feats"]
+    expected = torch.cat(
+        [adapter(batch(frame))["node_feats"] for frame in (first, second)]
+    )
+    torch.testing.assert_close(actual, expected, rtol=1e-9, atol=1e-10)
+
+
+@pytest.mark.parametrize("rotation_seed", [None, 3, 19])
+def test_dpa4_l2_features_and_alpha_are_covariant(rotation_seed):
+    config = descriptor_config()
+    config["lmax"] = 2
+    descriptor = active_descriptor(config).eval()
+    adapter = DeepmdDPA4Input(descriptor, ["O", "H"])
+    adapter.enable_tensor_l2()
+    atoms = water()
+    data = batch(atoms)
+    data["positions"].requires_grad_(True)
+    output = adapter(data)
+    assert output["dpa4_tensor_l2"].shape == (len(atoms), config["channels"], 5)
+    head = DPA4L2AlphaHead(config["channels"], config["channels"], [8], "alpha")
+    alpha = head(output)["alpha"]
+    assert torch.isfinite(alpha).all()
+    torch.testing.assert_close(alpha, alpha.transpose(-1, -2), rtol=0, atol=1e-12)
+    alpha.square().sum().backward()
+    assert data["positions"].grad is not None
+    assert data["positions"].grad.abs().max() > 1e-12
+
+    rotation = torch.tensor(
+        [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+        dtype=torch.float64,
+    )
+    if rotation_seed is not None:
+        rotation, _ = torch.linalg.qr(torch.randn(
+            3, 3, dtype=torch.float64,
+            generator=torch.Generator().manual_seed(rotation_seed),
+        ))
+    rotated = atoms.copy()
+    rotated.positions = atoms.positions @ rotation.numpy().T
+    rotated.set_cell(atoms.cell.array @ rotation.numpy().T)
+    rotated_output = adapter(batch(rotated))
+    rotated_alpha = head(rotated_output)["alpha"]
+    torch.testing.assert_close(
+        rotated_alpha,
+        rotation @ alpha.detach() @ rotation.T,
+        rtol=2e-8,
+        atol=2e-9,
+    )
+
+
+def test_dpa4_l2_alpha_multipole_forward_backward():
+    config = descriptor_config()
+    config["lmax"] = 2
+    model_config_ = model_config(long_range=True)
+    model_config_["descriptor"] = config
+    model_config_["long_range"]["multipole_les"] = {
+        "enabled": True,
+        "alpha_representation": "dpa4_l2",
+        "include_dipoles": False,
+        "include_alpha": True,
+        "use_induced_charge": False,
+        "ewald": {
+            "dl": 2.0,
+            "sigma": 1.0,
+            "remove_self_interaction": False,
+        },
+    }
+    model = build_model(model_config_, active_descriptor(config), "cpu")
+    data = batch(water())
+
+    result = model(data, training=True)
+
+    assert result["latent_alphas"].shape == (6, 3, 3)
+    assert result["CACE_forces"].shape == (6, 3)
+    assert torch.isfinite(result["CACE_energy"]).all()
+    assert torch.isfinite(result["CACE_forces"]).all()
+    result["CACE_energy"].sum().backward()
+    alpha_gradients = [
+        parameter.grad
+        for parameter in model.output_modules[1].alpha.parameters()
+        if parameter.grad is not None
+    ]
+    assert alpha_gradients
+    assert all(torch.isfinite(gradient).all() for gradient in alpha_gradients)
+
+
+@pytest.mark.parametrize("kind", ["dpa4", "se_a"])
+def test_energy_force_training_and_strict_reload(kind, tmp_path):
+    torch.set_default_dtype(torch.float32)
+    config = model_config(kind)
+    model = build_model(config, active_descriptor(config["descriptor"]), "cpu")
+    prediction = model(batch(water()), training=True)
+    loss = (
+        prediction["CACE_energy"].square().sum()
+        + prediction["CACE_forces"].square().mean()
+    )
+    loss.backward()
+    gradients = [p.grad for p in model.parameters() if p.grad is not None]
+    assert gradients and all(torch.isfinite(g).all() for g in gradients)
+    descriptor_gradients = [
+        p.grad
+        for name, p in model.named_parameters()
+        if ".descriptor." in name and p.grad is not None
+    ]
+    assert descriptor_gradients and any(g.abs().max() > 0 for g in descriptor_gradients)
+    torch.optim.Adam(model.parameters(), lr=1e-5).step()
+    path = tmp_path / "model.pth"
+    torch.save(
+        {
+            "format": "deepmd-cace-state-dict-1",
+            "config": {"model": config},
+            "state_dict": model.state_dict(),
+        },
+        path,
+    )
+    restored = load_checkpoint(path)
+    model.eval()
+    expected = model(batch(water()), training=False)
+    actual = restored(batch(water()), training=False)
+    for key in ("CACE_energy", "CACE_forces"):
+        torch.testing.assert_close(actual[key], expected[key], rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("long_range", [False, True])
+def test_forces_symmetries_and_finite_difference(long_range):
+    if long_range:
+        torch.set_default_dtype(torch.float32)
+    tolerance = 2e-5 if long_range else 1e-8
+    config = model_config(long_range=long_range)
+    model = build_model(config, active_descriptor(config["descriptor"]), "cpu").eval()
+    atoms = water()
+    reference = model(batch(atoms), training=False)
+    translated = atoms.copy()
+    translated.positions += [1.1, -0.7, 0.3]
+    translated.wrap()
+    moved = model(batch(translated), training=False)
+    for key in (
+        ("CACE_energy", "CACE_forces", "q")
+        if long_range
+        else ("CACE_energy", "CACE_forces")
+    ):
+        torch.testing.assert_close(
+            moved[key], reference[key], rtol=tolerance, atol=tolerance
+        )
+    rotation = torch.tensor([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    if rotation_seed is not None:
+        rotation, _ = torch.linalg.qr(torch.randn(
+            3, 3, dtype=torch.float64,
+            generator=torch.Generator().manual_seed(rotation_seed),
+        ))
+    rotated = atoms.copy()
+    rotated.positions = atoms.positions @ rotation.numpy().T
+    if not long_range:
+        rotated.set_cell(atoms.cell.array @ rotation.numpy().T)
+    result = model(batch(rotated), training=False)
+    torch.testing.assert_close(
+        result["CACE_energy"], reference["CACE_energy"], rtol=tolerance, atol=tolerance
+    )
+    torch.testing.assert_close(
+        result["CACE_forces"],
+        reference["CACE_forces"] @ rotation.T,
+        rtol=tolerance,
+        atol=tolerance,
+    )
+    delta = 1e-3 if long_range else 1e-4
+    plus, minus = atoms.copy(), atoms.copy()
+    plus.positions[1, 0] += delta
+    minus.positions[1, 0] -= delta
+    numerical_force = -(
+        model(batch(plus), training=False)["CACE_energy"]
+        - model(batch(minus), training=False)["CACE_energy"]
+    ) / (2 * delta)
+    torch.testing.assert_close(
+        numerical_force.squeeze(),
+        reference["CACE_forces"][1, 0],
+        rtol=1e-3,
+        atol=2e-5 if long_range else 1e-6,
+    )
+
+
+def test_invalid_options_fail_before_training():
+    config = descriptor_config()
+    config["chanels"] = 16
+    with pytest.raises(ValueError, match="chanels"):
+        build_descriptor(config, ["O", "H"])
+    config = model_config()
+    config["long_range"]["multipole_les"] = {"enabled": True}
+    with pytest.raises(ValueError, match="DPA4 multipole_les requires"):
+        build_model(config, build_descriptor(config["descriptor"], ["O", "H"]), "cpu")

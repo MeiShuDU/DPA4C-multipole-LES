@@ -1,0 +1,14 @@
+{
+  "deepmd/dpmodel/descriptor/dpa4.py": {
+    "before": "86c82ae1d1f14d220fc484c556bb527d96f3b10c773635fff39b9c6b809ab704",
+    "restored": "02ad4b1896c07cc93afa33033ff6322e00d96b295d69e120ad9baed2bab5f1b5"
+  },
+  "deepmd/pt/model/descriptor/sezm.py": {
+    "before": "6a77ba400a8a86a4ebf1db806913a7ff1fbe08eae4bfc8472ec2b41e230c4ea1",
+    "restored": "f1106223d713e1b95c9c9fb63f9b41fce1bfadcce17c1de00edcd71cbccc118b"
+  },
+  "doc/model/index.rst": {
+    "before": "ce5a3bedf4fb72e32b9e2113ca8f6d604ce5afaa7401efd49141fe21a8765e1c",
+    "restored": "42619475cc6f7a7a4d4fc3ef3ee5eae3925b4922d915bcff0e061387e1ae9f13"
+  }
+}

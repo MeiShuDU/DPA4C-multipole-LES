@@ -1,0 +1,498 @@
+"""Compose the DeepMD descriptor with CACE energy and optional Ewald heads."""
+
+import torch
+from cace.models.atomistic import NeuralNetworkPotential
+from cace.modules.atomwise import Atomwise
+from cace.modules.ewald import EwaldPotential
+from cace.modules.feature_mix import FeatureAdd
+from cace.modules.forces import Forces
+from cace.modules.preprocess import Preprocess
+
+from .charge_eq_latent import ChargeEqLatent
+from .descriptor import DeepmdDPA4Input, DeepmdSeAInput, build_descriptor
+
+# the kernel options long_range.ewald may carry that ChargeEqLatent accepts: the
+# rest of EwaldPotential's surface (external_field, charge_neutral_lambda) has no
+# meaning for a module that never calls the kernel's own forward
+LONG_RANGE_KERNEL_KEYS = (
+    "dl",
+    "sigma",
+    "exponent",
+    "remove_self_interaction",
+    "feature_key",
+    "output_key",
+    "aggregation_mode",
+)
+CHARGE_EQ_KEYS = ("enabled", "regularization_weight", "total_charge", "total_charge_key",
+                  "systems", "learnable_kappa", "kappa_net", "slab_axis")
+MULTIPOLE_KEYS = ("enabled", "charge_net", "kappa_net", "dipole_net", "alpha_net",
+                  "charge_scale", "kappa_scale",
+                  "alpha_scale", "positive_kappa", "positive_alpha",
+                  "include_dipoles", "include_alpha", "ewald", "use_epsilon_r_scaling",
+                  "use_induced_charge", "symmetric_alpha", "alpha_representation")
+
+
+class SeAMultipoleHead(torch.nn.Module):
+    """Project invariant local coefficients through SeA's equivariant basis."""
+
+    def __init__(self, input_width, rotation_width, hidden, output_width, output_key,
+                 tensor=False, bias=True, symmetric=True):
+        super().__init__()
+        from cace.modules.blocks import build_mlp
+
+        self.network = build_mlp(
+            n_in=input_width, n_out=output_width, n_hidden=hidden,
+            n_layers=len(hidden) + 1, activation=torch.nn.functional.silu,
+            residual=False, use_batchnorm=False, bias=bias,
+        )
+        self.rotation_width = rotation_width
+        self.output_key = output_key
+        self.tensor = tensor
+        self.symmetric = symmetric
+        self.model_outputs = [output_key]
+        self.required_derivatives = []
+
+    def forward(self, data, **kwargs):
+        features = data["node_feats"].reshape(data["positions"].shape[0], -1)
+        coefficients = self.network(features)
+        width = self.rotation_width
+        rotation = data["node_rotation"]
+        if self.tensor:
+            matrix = coefficients.reshape(-1, width, width)
+            if self.symmetric:
+                matrix = 0.5 * (matrix + matrix.transpose(-1, -2))
+            local_tensor = rotation.transpose(-1, -2) @ matrix @ rotation
+            data[self.output_key] = local_tensor
+        else:
+            local_vector = coefficients.reshape(-1, width, 1)
+            data[self.output_key] = (rotation.transpose(-1, -2) @ local_vector).squeeze(-1)
+        return data
+
+
+class DPA4L2AlphaHead(torch.nn.Module):
+    """Read a covariant symmetric tensor from scalar and DPA4 l=2 features."""
+
+    def __init__(self, input_width, channels, hidden, output_key, bias=True):
+        super().__init__()
+        from cace.modules.blocks import build_mlp
+
+        self.network = build_mlp(
+            n_in=input_width, n_out=channels + 1, n_hidden=hidden,
+            n_layers=len(hidden) + 1, activation=torch.nn.functional.silu,
+            residual=False, use_batchnorm=False, bias=bias,
+        )
+        self.output_key = output_key
+        basis = torch.tensor([
+            [[0.0, 0.5**0.5, 0.0], [0.5**0.5, 0.0, 0.0], [0.0, 0.0, 0.0]],
+            [[0.0, 0.0, 0.0], [0.0, 0.0, 0.5**0.5], [0.0, 0.5**0.5, 0.0]],
+            [[-1.0 / 6.0**0.5, 0.0, 0.0], [0.0, -1.0 / 6.0**0.5, 0.0], [0.0, 0.0, 2.0 / 6.0**0.5]],
+            [[0.0, 0.0, -0.5**0.5], [0.0, 0.0, 0.0], [-0.5**0.5, 0.0, 0.0]],
+            [[0.5**0.5, 0.0, 0.0], [0.0, -0.5**0.5, 0.0], [0.0, 0.0, 0.0]],
+        ])
+        self.register_buffer("stf_basis", basis, persistent=True)
+        self.model_outputs = [output_key]
+        self.required_derivatives = []
+
+    def forward(self, data, **kwargs):
+        coefficients = self.network(data["node_feats"])
+        l2 = data["dpa4_tensor_l2"]
+        stf_coefficients = torch.einsum("nc,nck->nk", coefficients[:, 1:], l2)
+        stf = torch.einsum("nk,kij->nij", stf_coefficients, self.stf_basis.to(l2))
+        alpha = stf + coefficients[:, :1, None] * torch.eye(
+            3, dtype=stf.dtype, device=stf.device
+        )
+        data[self.output_key] = alpha
+        return data
+
+
+class MultipoleLES(torch.nn.Module):
+    """LES energy from learned monopoles, permanent dipoles and polarizabilities."""
+
+    def __init__(self, options, input_width, rotation_width, dpa4_tensor_channels=None):
+        super().__init__()
+        try:
+            from les import Les
+        except ImportError as exc:
+            raise ImportError("long_range.multipole_les requires the 'les' package") from exc
+        self.les = Les(les_arguments={
+            "sigma": float(options.get("ewald", {}).get("sigma", 1.0)),
+            "dl": float(options.get("ewald", {}).get("dl", 2.0)),
+            "remove_self_interaction": bool(
+                options.get("ewald", {}).get("remove_self_interaction", True)
+            ),
+            "N_max": int(options.get("ewald", {}).get("N_max", 10)),
+            "use_epsilon_r_scaling": bool(options.get("use_epsilon_r_scaling", False)),
+        })
+        if "is_periodic" in options.get("ewald", {}):
+            self.les.is_periodic = options["ewald"]["is_periodic"]
+            if self.les.is_periodic is not None:
+                from les.module.ewald_vectorized import Ewald_vectorized
+
+                self.les.ewald = Ewald_vectorized(
+                    sigma=self.les.sigma,
+                    dl=self.les.dl,
+                    is_periodic=self.les.is_periodic,
+                    N_max=self.les.N_max,
+                    remove_self_interaction=self.les.remove_self_interaction,
+                    use_epsilon_r_scaling=self.les.use_epsilon_r_scaling,
+                )
+        self.charge = Atomwise(
+            n_in=input_width, n_out=1,
+            n_hidden=options.get("charge_net", {}).get("n_hidden", [32, 16]),
+            n_layers=int(options.get("charge_net", {}).get("n_layers", 3)),
+            feature_key="node_feats", output_key="q", per_atom_output_key="q",
+            aggregation_mode=None, add_linear_nn=True, residual=False,
+            bias=bool(options.get("charge_net", {}).get("bias", True)),
+            output_scale=float(options.get("charge_scale", 0.1)),
+        )
+        kappa_options = options.get("kappa_net")
+        self.kappa = None
+        self.use_induced_charge = options.get("use_induced_charge", kappa_options is not None)
+        if kappa_options is not None or self.use_induced_charge:
+            kappa_options = kappa_options or {}
+            self.kappa = Atomwise(
+                n_in=input_width, n_out=1,
+                n_hidden=kappa_options.get("n_hidden", [32, 16]),
+                n_layers=int(kappa_options.get("n_layers", 3)),
+                feature_key="node_feats", output_key="kappa", per_atom_output_key="kappa",
+                aggregation_mode=None, add_linear_nn=True, residual=False,
+                bias=bool(kappa_options.get("bias", True)),
+            )
+        self.dipole = None
+        if options.get("include_dipoles", True):
+            self.dipole = SeAMultipoleHead(
+                input_width, rotation_width,
+                options.get("dipole_net", {}).get("n_hidden", [32, 16]),
+                rotation_width, "latent_dipoles",
+                bias=bool(options.get("dipole_net", {}).get("bias", True)),
+            )
+        self.alpha = None
+        if options.get("include_alpha", True):
+            alpha_representation = options.get("alpha_representation", "local_frame")
+            if alpha_representation == "dpa4_l2":
+                if dpa4_tensor_channels is None:
+                    raise ValueError("alpha_representation='dpa4_l2' requires DPA4 l=2 features")
+                self.alpha = DPA4L2AlphaHead(
+                    input_width, dpa4_tensor_channels,
+                    options.get("alpha_net", {}).get("n_hidden", [32, 16]),
+                    "latent_alphas",
+                    bias=bool(options.get("alpha_net", {}).get("bias", True)),
+                )
+            elif alpha_representation == "local_frame":
+                self.alpha = SeAMultipoleHead(
+                    input_width, rotation_width,
+                    options.get("alpha_net", {}).get("n_hidden", [32, 16]),
+                    rotation_width * rotation_width, "latent_alphas", tensor=True,
+                    bias=bool(options.get("alpha_net", {}).get("bias", True)),
+                    symmetric=bool(options.get("symmetric_alpha", True)),
+                )
+            else:
+                raise ValueError(
+                    "alpha_representation must be 'local_frame' or 'dpa4_l2'"
+                )
+        self.register_buffer("kappa_scale", torch.tensor(float(options.get("kappa_scale", 0.1))))
+        self.register_buffer("alpha_scale", torch.tensor(float(options.get("alpha_scale", 1.0))))
+        self.positive_kappa = bool(options.get("positive_kappa", False))
+        self.positive_alpha = bool(options.get("positive_alpha", False))
+        self.energy_key = "ewald_potential"
+        self.model_outputs = [self.energy_key, "latent_charges", "permanent_charges",
+                              "latent_kappas", "induced_charges", "induced_dipoles"]
+        if self.dipole is not None:
+            self.model_outputs.extend(["latent_dipoles", "permanent_dipoles"])
+        if self.alpha is not None:
+            self.model_outputs.append("latent_alphas")
+        self.required_derivatives = ["cell"]
+
+    def forward(self, data, **kwargs):
+        self.charge(data)
+        if self.kappa is not None:
+            self.kappa(data)
+        if self.dipole is not None:
+            self.dipole(data)
+        if self.alpha is not None:
+            self.alpha(data)
+        q = data["q"].reshape(-1, 1)
+        dipole = data.get("latent_dipoles")
+        alpha = data.get("latent_alphas")
+        kappa = None
+        if self.kappa is not None:
+            kappa = data["kappa"].reshape(-1, 1) * self.kappa_scale.to(q)
+            if self.positive_kappa:
+                kappa = kappa.square()
+        if alpha is not None:
+            alpha = alpha * self.alpha_scale.to(alpha)
+            if self.positive_alpha:
+                alpha = alpha @ alpha.transpose(-1, -2)
+        result = self.les(
+            positions=data["positions"], cell=data["cell"].reshape(-1, 3, 3),
+            batch=data["batch"], latent_charges=q,
+            latent_dipoles=dipole,
+            latent_kappas=kappa if self.use_induced_charge else None,
+            latent_alphas=alpha, compute_energy=True,
+        )
+        data["permanent_charges"] = q
+        data["latent_kappas"] = kappa if kappa is not None else torch.zeros_like(q)
+        data["induced_charges"] = result["induced_charges"]
+        data["induced_dipoles"] = result["induced_dipoles"]
+        data["latent_charges"] = result["latent_charges"]
+        if dipole is not None:
+            data["permanent_dipoles"] = dipole
+            data["latent_dipoles"] = result["latent_dipoles"]
+        if alpha is not None:
+            data["latent_alphas"] = alpha
+        data[self.energy_key] = result["E_lr"]
+        return data
+
+
+def build_long_range_kernel(long_range, input_width=None):
+    """The module that turns latent charges into the long-range energy.
+
+    Plain ``EwaldPotential`` by default. With ``long_range.charge_eq_latent``
+    enabled, ``ChargeEqLatent`` takes its place: same kernel, same emitted
+    ``ewald_potential``, plus a constrained equalization of the charges first.
+    Learned hardness, when enabled, adds a local feature head.
+    """
+    options = dict(long_range.get("ewald", {}))
+    options.setdefault("feature_key", "q")
+    options.setdefault("output_key", "ewald_potential")
+    options.setdefault("aggregation_mode", "sum")
+    equalization = long_range.get("charge_eq_latent", {})
+    if not equalization.get("enabled", False):
+        return EwaldPotential(**options)
+    unsupported = sorted(set(options) - set(LONG_RANGE_KERNEL_KEYS))
+    if unsupported:
+        raise ValueError(
+            "long_range.ewald options not supported by charge_eq_latent: "
+            + ", ".join(unsupported)
+        )
+    # the mapping is spelled out because the two modules name their outputs
+    # differently: for EwaldPotential ``output_key`` *is* the long-range energy,
+    # while for ChargeEqLatent it is the equalized charges and the energy is
+    # ``ewald_key``. Passing the ewald dict straight through would make the
+    # charges overwrite the energy under the same key.
+    return ChargeEqLatent(
+        dl=options.get("dl", 2.0),
+        sigma=options.get("sigma", 1.0),
+        exponent=options.get("exponent", 1),
+        feature_key=options["feature_key"],
+        ewald_key=options["output_key"],
+        aggregation_mode=options["aggregation_mode"],
+        remove_self_interaction=options.get("remove_self_interaction", True),
+        regularization_weight=float(equalization.get("regularization_weight", 0.1)),
+        total_charge=float(equalization.get("total_charge", 0.0)),
+        total_charge_key=equalization.get("total_charge_key", "system_charge"),
+        systems=equalization.get("systems"),
+        learnable_kappa=equalization.get("learnable_kappa", False),
+        kappa_hidden=equalization.get("kappa_net", {}).get("n_hidden", [16]),
+        kappa_in=input_width,
+        slab_axis=equalization.get("slab_axis"),
+    )
+
+
+class _MergeCombinedPotential(torch.nn.Module):
+    def __init__(self, combined):
+        super().__init__()
+        self.combined = combined
+        self.required_derivatives = list(combined.required_derivatives)
+        self.model_outputs = ["CACE_energy"]
+
+    def forward(
+        self,
+        data,
+        training=False,
+        compute_stress=False,
+        compute_virials=False,
+        output_index=None,
+    ):
+        outputs = self.combined(
+            data,
+            training=training,
+            compute_stress=compute_stress,
+            compute_virials=compute_virials,
+            output_index=output_index,
+        )
+        data.update(outputs)
+        return data
+
+
+def build_model(cace_model_config, descriptor, device):
+    type_map = cace_model_config["type_map"]
+    fitting = cace_model_config.get("fitting_net", {})
+    long_range = cace_model_config.get("long_range", {})
+    multipole = long_range.get("multipole_les", {})
+    combine_potentials = bool(long_range.get("combine_potentials", False))
+    share_descriptor = bool(long_range.get("share_descriptor", False))
+    descriptor_type = cace_model_config.get("descriptor", {}).get("type", "se_a")
+    adapter = DeepmdDPA4Input if descriptor_type == "dpa4" else DeepmdSeAInput
+    node_features = adapter(
+        descriptor, type_map, output_key="node_feats", rotation_key="node_rotation",
+    )
+    input_width = descriptor.get_dim_out()
+
+    energy_head = Atomwise(
+        n_in=input_width,
+        n_layers=int(fitting.get("n_layers", 3)),
+        n_hidden=fitting.get("n_hidden", [32, 16]),
+        feature_key="node_feats",
+        output_key=(
+            "CACE_energy"
+            if not long_range.get("enabled", False) or combine_potentials
+            else "SR_energy"
+        ),
+        use_batchnorm=bool(fitting.get("use_batchnorm", False)),
+        add_linear_nn=bool(fitting.get("add_linear_nn", True)),
+        bias=bool(fitting.get("bias", True)),
+    )
+    output_modules = [energy_head]
+
+    if multipole.get("enabled", False):
+        alpha_representation = multipole.get("alpha_representation", "local_frame")
+        dpa4_tensor_channels = None
+        if alpha_representation == "dpa4_l2":
+            if descriptor_type != "dpa4":
+                raise ValueError("alpha_representation='dpa4_l2' requires descriptor.type='dpa4'")
+            if multipole.get("include_dipoles", True):
+                raise ValueError(
+                    "DPA4 multipole_les requires include_dipoles=false until an l=1 head is configured"
+                )
+            node_features.enable_tensor_l2()
+            dpa4_tensor_channels = int(descriptor.channels)
+        elif descriptor_type == "dpa4":
+            raise ValueError(
+                "DPA4 multipole_les requires alpha_representation='dpa4_l2' and include_dipoles=false"
+            )
+        if combine_potentials:
+            raise ValueError("multipole_les currently supports the shared descriptor layout only")
+        if descriptor_type == "dpa4":
+            rotation_width = 0
+        else:
+            get_rotation_width = getattr(descriptor, "get_dim_rot_mat_1", None)
+            if get_rotation_width is None:
+                get_rotation_width = descriptor.sea.get_dim_rot_mat_1
+            rotation_width = get_rotation_width()
+        multipole_module = MultipoleLES(
+            multipole, input_width, rotation_width,
+            dpa4_tensor_channels=dpa4_tensor_channels,
+        )
+        output_modules.append(multipole_module)
+        output_modules.append(FeatureAdd(
+            feature_keys=["SR_energy", "ewald_potential"], output_key="CACE_energy"
+        ))
+        output_modules.append(Forces(energy_key="CACE_energy", forces_key="CACE_forces"))
+        return NeuralNetworkPotential(
+            representation=None,
+            input_modules=[Preprocess(), node_features],
+            output_modules=output_modules,
+        ).to(device)
+
+    if long_range.get("enabled", False):
+        charge = long_range.get("charge_net", {})
+        charge_head = Atomwise(
+            n_in=input_width,
+            n_out=int(charge.get("n_out", 1)),
+            n_layers=int(charge.get("n_layers", 3)),
+            n_hidden=charge.get("n_hidden", [24, 12]),
+            feature_key="node_feats",
+            output_key="tot_q",
+            per_atom_output_key="q",
+            residual=False,
+            add_linear_nn=True,
+            bias=bool(charge.get("bias", False)),
+        )
+        equalization = long_range.get("charge_eq_latent", {})
+        if (equalization.get("enabled", False) and
+                (equalization.get("systems") or equalization.get("learnable_kappa", False)) and
+                int(charge.get("n_out", 1)) != 1):
+            raise ValueError("fixed-group and learned-hardness equalization require charge_net.n_out=1")
+        ewald = build_long_range_kernel(long_range, input_width)
+
+        if combine_potentials:
+            if share_descriptor:
+                sr_model = NeuralNetworkPotential(
+                    representation=None,
+                    input_modules=[],
+                    output_modules=[energy_head],
+                )
+                lr_model = NeuralNetworkPotential(
+                    representation=None,
+                    input_modules=[],
+                    output_modules=[charge_head, ewald],
+                )
+                from cace.models.combined import CombinePotential
+
+                combined = CombinePotential(
+                    [sr_model, lr_model],
+                    [
+                        {"CACE_energy": "CACE_energy"},
+                        {
+                            "CACE_energy": "ewald_potential",
+                            "weight": float(long_range.get("weight", 0.02)),
+                        },
+                    ],
+                )
+                combined_output = _MergeCombinedPotential(combined)
+                return NeuralNetworkPotential(
+                    representation=None,
+                    input_modules=[Preprocess(), node_features],
+                    output_modules=[
+                        combined_output,
+                        Forces(energy_key="CACE_energy", forces_key="CACE_forces"),
+                    ],
+                ).to(device)
+
+            sr_model = NeuralNetworkPotential(
+                representation=None,
+                input_modules=[Preprocess(), node_features],
+                output_modules=[
+                    energy_head,
+                    Forces(energy_key="CACE_energy", forces_key="CACE_forces"),
+                ],
+            )
+            lr_model = NeuralNetworkPotential(
+                representation=None,
+                input_modules=[Preprocess(), node_features],
+                output_modules=[
+                    charge_head,
+                    ewald,
+                    Forces(energy_key="ewald_potential", forces_key="ewald_forces"),
+                ],
+            )
+            from cace.models.combined import CombinePotential
+
+            combined = CombinePotential(
+                [sr_model, lr_model],
+                [
+                    {"CACE_energy": "CACE_energy", "CACE_forces": "CACE_forces"},
+                    {
+                        "CACE_energy": "ewald_potential",
+                        "CACE_forces": "ewald_forces",
+                        "weight": float(long_range.get("weight", 0.02)),
+                    },
+                ],
+            )
+            return combined.to(device)
+
+        total_energy = FeatureAdd(
+            feature_keys=["SR_energy", "ewald_potential"],
+            output_key="CACE_energy",
+        )
+        output_modules.extend([charge_head, ewald, total_energy])
+
+    output_modules.append(Forces(energy_key="CACE_energy", forces_key="CACE_forces"))
+    return NeuralNetworkPotential(
+        representation=None,
+        input_modules=[Preprocess(), node_features],
+        output_modules=output_modules,
+    ).to(device)
+
+
+def load_checkpoint(path, device="cpu"):
+    checkpoint = torch.load(path, map_location=device, weights_only=False)
+    if checkpoint.get("format") != "deepmd-cace-state-dict-1":
+        raise ValueError(f"unsupported DeepMD-CACE checkpoint: {path}")
+    config = checkpoint["config"]
+    descriptor = build_descriptor(config["model"]["descriptor"], config["model"]["type_map"])
+    model = build_model(config["model"], descriptor, device)
+    model.load_state_dict(checkpoint["state_dict"], strict=True)
+    model.eval()
+    return model

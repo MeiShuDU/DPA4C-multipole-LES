@@ -1,0 +1,59 @@
+diff --git a/deepmd/dpmodel/descriptor/dpa4.py b/deepmd/dpmodel/descriptor/dpa4.py
+index 651a638..ad4148a 100644
+--- a/deepmd/dpmodel/descriptor/dpa4.py
++++ b/deepmd/dpmodel/descriptor/dpa4.py
+@@ -1373,7 +1373,9 @@ class DescrptDPA4(NativeOP, BaseDescriptor):
+         comm_dict: dict[str, Array] | None = None,
+         spin: Array | None = None,
+         charge_spin: Array | None = None,
+-    ) -> tuple[Array, None]:
++        *,
++        return_vector_basis: bool = False,
++    ) -> tuple[Array, Array | None]:
+         """Graph-native descriptor forward on the flat node axis.
+ 
+         Parameters
+@@ -1409,12 +1411,15 @@ class DescrptDPA4(NativeOP, BaseDescriptor):
+             ``torch.export``); each frame's node block must therefore hold
+             exactly ``N // nf`` nodes, which single-rank carry-all graphs
+             built from a rectangular ``(nf, nloc)`` input always satisfy.
++        return_vector_basis
++            是否额外返回最终标量读出前的笛卡尔 l=1 等变通道。
++            启用时要求最终节点特征保留 lmax >= 1, 默认不改变标量接口。
+ 
+         Returns
+         -------
+-        tuple[Array, None]
+-            Flat ``(N, channels)`` descriptor in global precision, and
+-            ``None`` (DPA4 produces no equivariant rot_mat for the fitting).
++        tuple[Array, Array | None]
++            默认返回标量描述符和 None; return_vector_basis=True 时第二项为
++            笛卡尔 l=1 等变基, 形状为 (N, channels, 3), 使用全局精度。
+ 
+         Raises
+         ------
+@@ -1429,7 +1434,9 @@ class DescrptDPA4(NativeOP, BaseDescriptor):
+             nf=nf,
+             ref=graph.edge_vec,
+         )
+-        x_scalar, _ = self._run_graph(
++        if return_vector_basis and self.node_readout_lmax < 1:
++            raise ValueError("DPA4 vector basis requires final node lmax >= 1")
++        x_scalar, x = self._run_graph(
+             graph, atype, nf=nf, charge_spin=charge_spin, spin=spin, comm_dict=comm_dict
+         )
+         # ``_run_graph`` returns the read-out with its SO(3) singleton
+@@ -1437,7 +1444,12 @@ class DescrptDPA4(NativeOP, BaseDescriptor):
+         # graph-seam contract shape (n_nodes, channels).
+         xp = array_api_compat.array_namespace(x_scalar)
+         x_scalar = xp.reshape(x_scalar, (n_nodes, self.channels))
+-        return x_scalar, None
++        if not return_vector_basis:
++            return x_scalar, None
++        # Wigner 的 l=1 分量顺序为 (-y, -z, x), 转成笛卡尔向量基。
++        # 保留完整计算图, 供原生张量拟合和力损失反向传播使用。
++        basis = xp.stack([x[:, 3, 0, :], -x[:, 1, 0, :], -x[:, 2, 0, :]], axis=-1)
++        return x_scalar, xp.astype(basis, get_xp_precision(xp, "global"))
+ 
+     def _run_graph(
+         self,
