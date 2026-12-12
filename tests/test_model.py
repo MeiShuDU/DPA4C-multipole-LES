@@ -92,7 +92,12 @@ def test_entrypoint_and_coexistence():
     eps = importlib.metadata.entry_points(group="deepmd.pt_expt")
     assert any(ep.name == "deepmd_dpa4_les" for ep in eps)
     assert BaseModel.get_class_by_type("dpa4_les") is DPA4LESModel
-    assert BaseModel.get_class_by_type("dp_lr") is not DPA4LESModel
+    try:
+        legacy_lr_class = BaseModel.get_class_by_type("dp_lr")
+    except RuntimeError as error:
+        assert "Unknown model type: dp_lr" in str(error)
+    else:
+        assert legacy_lr_class is not DPA4LESModel
     assert BaseModel.get_class_by_type("dpa4") is not DPA4LESModel
 
 

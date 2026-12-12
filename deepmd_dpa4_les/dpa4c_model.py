@@ -13,15 +13,16 @@ from deepmd.pt_expt.descriptor import BaseDescriptor
 from deepmd.pt_expt.descriptor.dpa4c import DescrptDPA4C
 from deepmd.pt_expt.fitting import BaseFitting
 from deepmd.pt_expt.model.model import BaseModel
-from deepmd_lr.born import screening_factor
-from deepmd_lr.fitting.charge import (
+
+from deepmd_dpa4_les._runtime.born import screening_factor
+from deepmd_dpa4_les._runtime.charge import (
     charge_mask,
     check_charge_filter,
     filter_charges,
     project_to_total_charge,
     projection_shift,
 )
-from deepmd_lr.model.lr_model import (
+from deepmd_dpa4_les._runtime.lr_model import (
     LongRangeEnergyModel,
     _strip_comments,
     _symmetric_strain,

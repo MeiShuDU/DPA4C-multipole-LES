@@ -5,9 +5,9 @@ from deepmd.pt_expt.model import get_model
 from deepmd.pt_expt.model.model import BaseModel
 from deepmd.utils.argcheck import normalize
 from deepmd.utils.compat import update_deepmd_input
-from deepmd_lr.neighbors import build_neighbor_graph_fast
 from test_model import frame
 
+from deepmd_dpa4_les._runtime.neighbors import build_neighbor_graph_fast
 from deepmd_dpa4_les.dpa4c_readout import (
     _CG_PATHS,
     DPA4CCGEquivariantReadout,

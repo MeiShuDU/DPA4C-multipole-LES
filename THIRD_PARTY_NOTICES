@@ -1,0 +1,51 @@
+Third-party source notices
+==========================
+
+The following internal runtime modules are derived from AM3GroupHub/deepmd-lr,
+revision dc6829490a503599c24d43dd3d2da7b25fb55839, licensed under the MIT License:
+
+- deepmd_dpa4_les/_runtime/born.py
+- deepmd_dpa4_les/_runtime/charge.py
+- deepmd_dpa4_les/_runtime/neighbors.py
+
+The original SPDX-License-Identifier: MIT headers are retained in each file.
+These modules are maintained as part of DPA4C-multipole-LES and are being
+migrated away from runtime imports of deepmd-lr. Changes made during the
+migration must retain this notice and be recorded in the relevant source diff.
+
+Additional migrated modules from the same source revision:
+
+- deepmd_dpa4_les/_runtime/cell.py
+- deepmd_dpa4_les/_runtime/compress.py
+- deepmd_dpa4_les/_runtime/lr/term.py
+- deepmd_dpa4_les/_runtime/lr_model.py
+
+`lr_model.py` includes the charge-scale feature formerly carried in a local
+patch against the legacy dependency. Charge-scale configuration and
+serialization are now maintained directly in this repository. The registered
+standalone `dp_lr` model decorator was intentionally removed because DPA4-LES
+subclasses own model registration. Other runtime behavior and serialized field
+names are retained.
+
+Also migrated from the same source revision:
+
+- deepmd_dpa4_les/_runtime/ase.py
+
+Its checkpoint reconstruction and full-forward ASE calculator are maintained in
+this project; imports of the migrated Born, charge, and compression helpers use
+the internal modules above.
+
+The maintained schema helpers in `deepmd_dpa4_les/_runtime/schema.py` are
+adapted from the same MIT-licensed revision. They preserve the long-range
+charge, reciprocal-backend, charge-filter, and `dp_lr` schema definitions while
+DPA4-LES owns registration and integration.
+
+
+The maintained GPU MD/integrator modules in `deepmd_dpa4_les/nvalchemi/` and
+the LES evaluator adapter in `deepmd_dpa4_les/nvalchemi_adapter.py` are adapted
+from the MIT-licensed nvalchemi integration in AM3GroupHub/deepmd-lr at the
+revision above. The driver, evaluator, neighbor-list, partition, thermostat,
+integrator, optimizer, setup, thermodynamics, and Born-response source files
+retain their original SPDX-License-Identifier: MIT headers. Imports now resolve
+to DPA4C-LES-maintained model/electrostatics helpers; changes are maintained
+here and tested against the DPA4(C)-LES runtime.

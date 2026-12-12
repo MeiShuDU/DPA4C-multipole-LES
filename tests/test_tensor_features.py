@@ -5,10 +5,10 @@ import pytest
 import torch
 from deepmd.pt_expt.model import get_model
 from deepmd.pt_expt.model.model import BaseModel
-from deepmd_lr.neighbors import build_neighbor_graph_fast
 from test_model import DTYPE, frame, normalized
 from test_native_tensor import activate_backbone, native_config
 
+from deepmd_dpa4_les._runtime.neighbors import build_neighbor_graph_fast
 from deepmd_dpa4_les.l2_fitting import DPA4L2PolarFitting, l2_to_cartesian
 from deepmd_dpa4_les.tensor_features import install_tensor_feature_patch
 

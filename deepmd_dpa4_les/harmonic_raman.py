@@ -22,9 +22,9 @@ def physical_alpha(raw, volume, epsilon_infty=1.78):
 
 def alpha_coordinate_jacobian(model, coord, atype, box):
     """Use the same local head graph, with no detached geometry or frozen epsilon."""
-    from deepmd_lr.fitting.charge import resolve_charge_spin
-    from deepmd_lr.model.lr_model import _run_backbone
-    from deepmd_lr.neighbors import build_neighbor_graph_fast
+    from deepmd_dpa4_les._runtime.charge import resolve_charge_spin
+    from deepmd_dpa4_les._runtime.lr_model import _run_backbone
+    from deepmd_dpa4_les._runtime.neighbors import build_neighbor_graph_fast
 
     coord = coord.detach().clone().requires_grad_(True)
     condition = resolve_charge_spin(model, None, 1, coord)

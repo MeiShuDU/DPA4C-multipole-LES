@@ -9,14 +9,10 @@ description = "Native DPA4 plus latent multipole LES for DeePMD-kit"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 license = "MIT"
-# deepmd-lr is NOT declared here: it must be installed from source with
-# patches/0001-deepmd-lr-charge-scale.patch applied. See README.md Installation.
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES"]
 dependencies = [
     "deepmd-kit==3.2.0",
     "les @ git+https://github.com/ChengUCB/les@35b971a650cf30adb84fef7138761e81aa47b3a2",
-    # Declared by deepmd-lr, but it is installed with --no-deps here, and this
-    # package imports both at import time: deepmd-lr pulls nvalchemiops into
-    # `deepmd_lr.lr.term`, and deepmd_dpa4_les/ase.py subclasses its calculator.
     "nvalchemi-toolkit-ops>=0.5.0",
     "ase>=3.29",
 ]

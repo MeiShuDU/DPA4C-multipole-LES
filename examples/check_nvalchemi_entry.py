@@ -3,10 +3,9 @@
 import argparse
 
 from ase.io import read
-from deepmd_lr.nvalchemi import build_evaluator
 
 import deepmd_dpa4_les  # noqa: F401
-from deepmd_dpa4_les.nvalchemi import install_nvalchemi_patch
+from deepmd_dpa4_les.nvalchemi import build_evaluator, install_nvalchemi_patch
 
 parser = argparse.ArgumentParser()
 parser.add_argument("checkpoint")

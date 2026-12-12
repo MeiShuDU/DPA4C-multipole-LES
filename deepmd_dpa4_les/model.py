@@ -13,8 +13,9 @@ from deepmd.pt_expt.descriptor import BaseDescriptor
 from deepmd.pt_expt.fitting import BaseFitting
 from deepmd.pt_expt.model.ener_model import EnergyModel
 from deepmd.pt_expt.model.model import BaseModel
-from deepmd_lr.born import screening_factor
-from deepmd_lr.fitting.charge import (
+
+from deepmd_dpa4_les._runtime.born import screening_factor
+from deepmd_dpa4_les._runtime.charge import (
     charge_mask,
     check_charge_filter,
     filter_charges,
@@ -22,13 +23,13 @@ from deepmd_lr.fitting.charge import (
     projection_shift,
     resolve_charge_spin,
 )
-from deepmd_lr.model.lr_model import (
+from deepmd_dpa4_les._runtime.lr_model import (
     LongRangeEnergyModel,
     _run_backbone,
     _strip_comments,
     _symmetric_strain,
 )
-from deepmd_lr.neighbors import build_neighbor_graph_fast
+from deepmd_dpa4_les._runtime.neighbors import build_neighbor_graph_fast
 
 from . import MODEL_TYPE
 from .l2_fitting import DPA4L2PolarFitting
@@ -259,7 +260,7 @@ class DPA4LESModel(LongRangeEnergyModel):
     ):
         if self.has_long_range and self.compute_born:
             raise NotImplementedError(
-                "The deepmd-lr Born shortcut assumes a one-hop descriptor. "
+                "The local Born shortcut assumes a one-hop descriptor. "
                 "DPA4-LES requires a separate full-response BEC evaluation."
             )
         if not self.uses_multipole_les:

@@ -90,7 +90,7 @@ def make_atoms():
 @pytest.mark.parametrize("induction", [False, True])
 def test_real_public_checkpoint_entry_matches_full_model(tmp_path, kind, induction):
     install_nvalchemi_patch()
-    from deepmd_lr.nvalchemi import build_evaluator
+    from deepmd_dpa4_les.nvalchemi import build_evaluator
 
     model, cfg = tiny_model(kind)
     cfg = copy.deepcopy(cfg)
@@ -179,7 +179,7 @@ def test_real_public_checkpoint_entry_matches_full_model(tmp_path, kind, inducti
 @pytest.mark.parametrize("kind", ["linear", "dpa4c:cg_mlp"])
 def test_float64_force_strain_and_response_derivatives(kind):
     install_nvalchemi_patch()
-    from deepmd_lr.nvalchemi import build_evaluator
+    from deepmd_dpa4_les.nvalchemi import build_evaluator
 
     model, _ = tiny_model(kind)
     atoms, _, _, box = make_atoms()
@@ -214,7 +214,7 @@ def test_float64_force_strain_and_response_derivatives(kind):
 
 def test_guards_restart_and_nvt(tmp_path):
     install_nvalchemi_patch()
-    from deepmd_lr.nvalchemi import Langevin, VelocityVerlet, build_evaluator
+    from deepmd_dpa4_les.nvalchemi import Langevin, VelocityVerlet, build_evaluator
 
     model, _ = tiny_model("dpa4c:cg_mlp")
     atoms, _, _, _ = make_atoms()
@@ -262,7 +262,7 @@ def test_guards_restart_and_nvt(tmp_path):
 
 def test_total_charge_dielectric_filter_and_model_unchanged():
     install_nvalchemi_patch()
-    from deepmd_lr.nvalchemi import build_evaluator
+    from deepmd_dpa4_les.nvalchemi import build_evaluator
 
     model, _ = tiny_model("dpa4c:cg_mlp")
     atoms, r, types, box = make_atoms()
@@ -309,7 +309,7 @@ def test_total_charge_dielectric_filter_and_model_unchanged():
 
 def test_monopole_driver_keeps_original_dispatch():
     install_nvalchemi_patch()
-    from deepmd_lr.nvalchemi import build_evaluator
+    from deepmd_dpa4_les.nvalchemi import build_evaluator
 
     config = {
         "type": "dp_lr",

@@ -1,7 +1,8 @@
-"""Multipole LES adaptation of deepmd-lr's nvalchemi GPU MD driver.
+"""Multipole LES adaptation of the maintained nvalchemi GPU MD engine.
 
 All integration, neighbor search, buffering, logging and restart machinery is
-provided by deepmd-lr/nvalchemiops. Only the model-specific LES evaluation is
+provided by the upstream nvalchemiops integration. Only the model-specific
+LES evaluation is
 implemented here. No ASE calculator is invoked during a force evaluation.
 """
 
@@ -42,13 +43,13 @@ def _global_les(
     eps_inf,
     retain_response=False,
 ):
-    from deepmd_lr.born import screening_factor
-    from deepmd_lr.fitting.charge import (
+    from deepmd_dpa4_les._runtime.born import screening_factor
+    from deepmd_dpa4_les._runtime.charge import (
         charge_mask,
         filter_charges,
         project_to_total_charge,
     )
-    from deepmd_lr.model.lr_model import _symmetric_strain
+    from deepmd_dpa4_les._runtime.lr_model import _symmetric_strain
 
     # Independent leaves on the home device prevent autograd links across GPUs.
     inputs = {
@@ -153,16 +154,16 @@ def evaluate_multipole_partitioned(
     complete. DPA4 has multiple message-passing blocks, so a one-cutoff halo
     cannot be assumed sufficient merely because DPA4C uses one-hop moments.
     """
-    from deepmd_lr.fitting.charge import check_charge_filter
-    from deepmd_lr.model.lr_model import _symmetric_strain
-    from deepmd_lr.nvalchemi.driver import (
+    from deepmd_dpa4_les._runtime.charge import check_charge_filter
+    from deepmd_dpa4_les._runtime.lr_model import _symmetric_strain
+    from deepmd_dpa4_les.nvalchemi.driver import (
         _condition_on,
         _current_device,
         check_long_range_boundary,
         device_replicas,
         partition_graph,
     )
-    from deepmd_lr.nvalchemi.partition import whole_system
+    from deepmd_dpa4_les.nvalchemi.partition import whole_system
 
     if compute_born:
         validate_born_options(born_axes, born_harmonic)
@@ -338,12 +339,12 @@ _PATCHED = False
 
 
 def install_nvalchemi_patch():
-    """Opt-in registration using deepmd-lr's public build_evaluator and MD API."""
+    """Opt-in registration using the project's maintained nvalchemi API."""
     global _PATCHED
     if _PATCHED:
         return
-    from deepmd_lr import nvalchemi as public
-    from deepmd_lr.nvalchemi import driver, evaluator, setup
+    from deepmd_dpa4_les import nvalchemi as public
+    from deepmd_dpa4_les.nvalchemi import driver, evaluator, setup
 
     original = driver.evaluate_partitioned
 
@@ -450,7 +451,7 @@ def install_nvalchemi_patch():
 def build_evaluator(checkpoint, atoms, *, device="cuda:0", devices=None, **kwargs):
     """Load the full checkpoint through the public nvalchemi construction path."""
     install_nvalchemi_patch()
-    from deepmd_lr.nvalchemi import build_evaluator as reference_build
+    from deepmd_dpa4_les.nvalchemi.setup import build_evaluator as reference_build
 
     return reference_build(
         str(checkpoint) if isinstance(checkpoint, (str, PathLike)) else checkpoint,

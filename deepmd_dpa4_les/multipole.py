@@ -48,7 +48,7 @@ class LESMultipoleEnergy(nn.Module):
 
     @property
     def pbc(self):
-        """Boundary protocol used by deepmd-lr's MD evaluator."""
+        """Boundary protocol used by the maintained nvalchemi evaluator."""
         return (self.needs_cell,) * 3
 
     def set_k_vectors(self, cell):

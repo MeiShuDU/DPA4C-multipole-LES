@@ -7,10 +7,10 @@ import time
 import numpy as np
 from ase import units
 from ase.io import read
-from deepmd_lr.nvalchemi.md import VelocityVerlet
 
 from deepmd_dpa4_les.ase import LongRangeCalculator
 from deepmd_dpa4_les.nvalchemi import build_evaluator
+from deepmd_dpa4_les.nvalchemi.md import VelocityVerlet
 
 parser = argparse.ArgumentParser()
 parser.add_argument("checkpoint")

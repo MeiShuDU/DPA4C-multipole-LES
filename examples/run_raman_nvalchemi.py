@@ -145,7 +145,7 @@ def main():
         volume_A3=atoms.get_volume(),
     )
     evaluator = build_evaluator(str(args.checkpoint), atoms, device=args.device)
-    from deepmd_lr.nvalchemi import FIRE, NoseHooverChainNVT
+    from deepmd_dpa4_les.nvalchemi import FIRE, NoseHooverChainNVT
 
     manifest.update(
         model_class=type(evaluator.model).__name__,

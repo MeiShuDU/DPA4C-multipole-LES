@@ -8,9 +8,9 @@ from unittest.mock import patch
 
 import torch
 from ase.io import read
-from deepmd_lr.ase import load_model
-from deepmd_lr.neighbors import build_neighbor_graph_fast
 
+from deepmd_dpa4_les._runtime.neighbors import build_neighbor_graph_fast
+from deepmd_dpa4_les.ase import load_model
 from deepmd_dpa4_les.nvalchemi import evaluate_multipole_partitioned
 
 
@@ -42,7 +42,10 @@ def main():
         ("normal_bec", {"compute_born": True, "born_axes": (2,)}),
         ("full_bec", {"compute_born": True}),
     ]:
-        with patch("deepmd_lr.nvalchemi.driver.partition_graph", dense_partition_graph):
+        with patch(
+            "deepmd_dpa4_les.nvalchemi.driver.partition_graph",
+            dense_partition_graph,
+        ):
             start = time.perf_counter()
             out = evaluate_multipole_partitioned(model, coord, types, cell, **options)
             elapsed = time.perf_counter() - start

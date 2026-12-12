@@ -1,10 +1,13 @@
-"""Imported automatically by DeePMD-kit's ``deepmd.pt_expt`` entry point."""
+"""Register DPA4(C)-LES without importing the legacy deepmd-lr package."""
 
-# Load the dependency first so either entry-point discovery order is valid.
-from deepmd_lr import register as _lr_register  # noqa: F401
-
+from ._runtime import charge as _charge  # noqa: F401  register charge fitting
+from ._runtime.compress import install as _install_compression
+from ._runtime.ema_default import install as _install_ema_defaults
 from .tensor_features import install_tensor_feature_patch
 
+# Install shared DeePMD seams before the model and schema modules register.
+_install_ema_defaults()
+_install_compression()
 install_tensor_feature_patch()
 
 from . import argcheck as _argcheck  # noqa: E402, F401

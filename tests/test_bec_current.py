@@ -3,9 +3,9 @@
 import numpy as np
 import pytest
 import torch
-from deepmd_lr.neighbors import build_neighbor_graph_fast
 from test_model import frame
 
+from deepmd_dpa4_les._runtime.neighbors import build_neighbor_graph_fast
 from deepmd_dpa4_les.nvalchemi import evaluate_multipole_partitioned
 
 
@@ -24,9 +24,10 @@ def cpu_graph(part, coord, atype, rcut, device, dtype, **kwargs):
 def test_driver_born_readout_cpu(monkeypatch):
     """复现用户调用的多极驱动入口；仅使用六个原子的真实响应模型。"""
     from deepmd.pt_expt.model import get_model
-    from deepmd_lr.nvalchemi import driver
     from test_induced import response_config
     from test_native_tensor import activate_backbone
+
+    from deepmd_dpa4_les.nvalchemi import driver
 
     monkeypatch.setattr(driver, "partition_graph", cpu_graph)
     model = activate_backbone(get_model(response_config())).eval()
@@ -85,7 +86,7 @@ def response_model(kind):
 
 @pytest.fixture
 def driver_cpu(monkeypatch):
-    from deepmd_lr.nvalchemi import driver
+    from deepmd_dpa4_les.nvalchemi import driver
 
     monkeypatch.setattr(driver, "partition_graph", cpu_graph)
 
@@ -351,9 +352,8 @@ def test_buffered_recorder_units_restart_and_time_sync(tmp_path, driver_cpu):
 )
 def test_public_cuda_evaluator_and_current(tmp_path):
     from ase import Atoms, units
-    from deepmd_lr.nvalchemi import VelocityVerlet
 
-    from deepmd_dpa4_les.nvalchemi import build_evaluator
+    from deepmd_dpa4_les.nvalchemi import VelocityVerlet, build_evaluator
     from deepmd_dpa4_les.sfg_current import SFGCurrentRecorder
 
     coord, types, cell = orthogonal_frame()

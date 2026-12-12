@@ -1,4 +1,4 @@
-"""Run complete multipole-LES MD using deepmd-lr/nvalchemiops GPU dynamics."""
+"""Run complete multipole-LES MD using DPA4C-LES/nvalchemiops GPU dynamics."""
 
 import argparse
 import hashlib
@@ -42,7 +42,7 @@ def main():
     )
     Stationary(atoms)
     evaluator = build_evaluator(str(args.checkpoint), atoms, device=args.device)
-    from deepmd_lr.nvalchemi import Langevin, NoseHooverChainNVT, VelocityVerlet
+    from deepmd_dpa4_les.nvalchemi import Langevin, NoseHooverChainNVT, VelocityVerlet
 
     started = time.monotonic()
 

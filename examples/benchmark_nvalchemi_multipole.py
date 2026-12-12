@@ -30,7 +30,12 @@ def main():
     Stationary(atoms)
     initial = atoms.copy()
     evaluator = build_evaluator(str(args.checkpoint), atoms)
-    from deepmd_lr.nvalchemi import MTKNPT, Langevin, NoseHooverChainNVT, VelocityVerlet
+    from deepmd_dpa4_les.nvalchemi import (
+        MTKNPT,
+        Langevin,
+        NoseHooverChainNVT,
+        VelocityVerlet,
+    )
 
     # Warm the force paths before timing identical changing structures.
     ref_atoms = initial.copy()

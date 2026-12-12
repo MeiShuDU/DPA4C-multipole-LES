@@ -8,9 +8,9 @@ from deepmd.pt_expt.fitting.dipole_fitting import DipoleFitting
 from deepmd.pt_expt.fitting.polarizability_fitting import PolarFitting
 from deepmd.pt_expt.model import get_model
 from deepmd.pt_expt.model.model import BaseModel
-from deepmd_lr.neighbors import build_neighbor_graph_fast
 from test_model import DTYPE, config, frame, normalized
 
+from deepmd_dpa4_les._runtime.neighbors import build_neighbor_graph_fast
 from deepmd_dpa4_les.native_tensor import (
     ALPHA_VOLUME_FACTOR,
     evaluate_native_head,

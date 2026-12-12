@@ -37,7 +37,7 @@ def convert_alpha(raw, volume, epsilon_infty=1.78):
 
 
 def device_result(results, key):
-    """Read the tensor behind deepmd-lr's lazy host view without downloading it."""
+    """Read the tensor behind the evaluator's lazy host view without downloading it."""
     return dict.__getitem__(results, key)
 
 

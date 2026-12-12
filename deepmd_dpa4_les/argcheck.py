@@ -8,9 +8,20 @@ from deepmd.utils.argcheck import (
     fitting_args_plugin,
     model_args_plugin,
 )
-from deepmd_lr.argcheck import _long_range_args, dp_lr_model_args
+
+from deepmd_dpa4_les._runtime.charge import CHARGE_VAR_NAME
+from deepmd_dpa4_les._runtime.schema import (
+    _long_range_args,
+    charge_fitting_args,
+    dp_lr_model_args,
+)
 
 from . import MODEL_TYPE
+
+try:
+    fitting_args_plugin.get_argument(CHARGE_VAR_NAME)
+except KeyError:
+    fitting_args_plugin.register(CHARGE_VAR_NAME)(charge_fitting_args)
 
 
 def _dpa4_long_range_args():
