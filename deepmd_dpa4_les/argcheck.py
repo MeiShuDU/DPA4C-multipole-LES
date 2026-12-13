@@ -16,7 +16,7 @@ from deepmd_dpa4_les._runtime.schema import (
     dp_lr_model_args,
 )
 
-from . import MODEL_TYPE
+from . import DPA4C_MODEL_TYPE, LEGACY_DPA4C_MODEL_TYPE, MODEL_TYPE
 
 try:
     fitting_args_plugin.get_argument(CHARGE_VAR_NAME)
@@ -199,15 +199,15 @@ def _dpa4_long_range_args():
     return block
 
 
-@model_args_plugin.register("dp_lr_dpa4c_readout")
+@model_args_plugin.register(DPA4C_MODEL_TYPE)
 def dpa4c_readout_model_args() -> Argument:
-    """Extend dp_lr with the separately parameterized DPA4C tensor readout."""
+    """注册从能量和力训练的 DPA4C 多极 LES 模型。"""
     model = copy.deepcopy(dp_lr_model_args())
-    model.name = "dp_lr_dpa4c_readout"
+    model.name = DPA4C_MODEL_TYPE
+    model.alias = (LEGACY_DPA4C_MODEL_TYPE,)
     model.doc = (
-        "DPA4C energy/LR model with an opt-in equivariant intrinsic dipole and "
-        "polarizability readout. Tensor outputs require tensor-label loss for "
-        "supervised fitting."
+        "DPA4C multipole LES potential trained on energy and force labels, "
+        "with equivariant intrinsic dipole and polarizability readouts."
     )
     reciprocal = model.sub_fields["long_range"].sub_fields["reciprocal"]
     reciprocal.sub_fields.update(

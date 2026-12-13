@@ -9,8 +9,19 @@ from deepmd.dpmodel.loss.ener import EnergyLoss
 from deepmd_dpa4_les.native_schedule import (
     ContinuationExponential,
     ValidationPlateau,
-    mace_validation_loss,
+    ef_validation_loss,
+    resolve_validation_schedule,
 )
+
+
+def test_validation_schedule_names():
+    settings = {"version": 1}
+    for name in ("ef_validation_schedule", "native_mace_schedule"):
+        assert resolve_validation_schedule({name: settings}) == (name, settings)
+    with pytest.raises(ValueError, match="Specify only"):
+        resolve_validation_schedule(
+            {"ef_validation_schedule": {}, "native_mace_schedule": {}}
+        )
 
 
 @pytest.mark.parametrize("natoms", [96, 192])
@@ -64,11 +75,11 @@ def test_plateau_only_advances_on_validation_and_restarts():
 
 
 def test_validation_loss_is_pooled_and_nonfinite_is_rejected():
-    assert mace_validation_loss(
-        {"rmse_e_per_atom": 0.2, "rmse_f": 0.3}
-    ) == pytest.approx(9.04)
+    assert ef_validation_loss({"rmse_e_per_atom": 0.2, "rmse_f": 0.3}) == pytest.approx(
+        9.04
+    )
     with pytest.raises(FloatingPointError):
-        mace_validation_loss({"rmse_e_per_atom": math.inf, "rmse_f": 0.3})
+        ef_validation_loss({"rmse_e_per_atom": math.inf, "rmse_f": 0.3})
 
 
 def test_continuation_exponential_preserves_origin_and_resumes_midway():

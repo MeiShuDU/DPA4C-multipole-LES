@@ -14,8 +14,6 @@ from . import argcheck as _argcheck  # noqa: E402, F401
 from . import dpa4c_model as _dpa4c_model  # noqa: E402, F401
 from . import model as _model  # noqa: E402, F401
 from . import polar_model as _polar_model  # noqa: E402, F401
-from .alpha_training import install_alpha_training_patch  # noqa: E402
 from .native_schedule import install_native_schedule_patch  # noqa: E402
 
 install_native_schedule_patch()
-install_alpha_training_patch()

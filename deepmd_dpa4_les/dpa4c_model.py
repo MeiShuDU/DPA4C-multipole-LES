@@ -28,6 +28,8 @@ from deepmd_dpa4_les._runtime.lr_model import (
     _symmetric_strain,
 )
 
+from . import DPA4C_MODEL_TYPE as MODEL_TYPE
+from . import LEGACY_DPA4C_MODEL_TYPE
 from .dpa4c_readout import (
     DPA4CCGEquivariantReadout,
     DPA4CEquivariantReadout,
@@ -39,10 +41,8 @@ from .dpa4c_readout import (
 )
 from .multipole import LESMultipoleEnergy
 
-MODEL_TYPE = "dp_lr_dpa4c_readout"
-
-
 @BaseModel.register(MODEL_TYPE)
+@BaseModel.register(LEGACY_DPA4C_MODEL_TYPE)
 class DPA4CReadoutModel(LongRangeEnergyModel):
     """DPA4C energy model with separately exposed intrinsic tensor outputs."""
 

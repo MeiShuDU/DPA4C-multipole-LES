@@ -1,4 +1,4 @@
-"""原生 pt_expt 训练器的可选 MACE 风格优化调度，不修改上游源码。"""
+"""原生 pt_expt 训练器的可选 按完整验证损失调度的 E/F 优化流程，不修改上游源码。"""
 
 from __future__ import annotations
 
@@ -11,8 +11,13 @@ from types import MethodType
 
 import torch
 
+from . import DPA4C_MODEL_TYPE, LEGACY_DPA4C_MODEL_TYPE, MODEL_TYPE
+
 log = logging.getLogger("deepmd.pt_expt.train.dpa4_les_schedule")
-STATE_KEY = "dpa4_les_native_mace_schedule"
+SCHEDULE_KEY = "ef_validation_schedule"
+LEGACY_SCHEDULE_KEY = "native_mace_schedule"
+STATE_KEY = "dpa4_les_ef_validation_schedule"
+LEGACY_STATE_KEY = "dpa4_les_native_mace_schedule"
 _INSTALLED = False
 
 
@@ -62,7 +67,7 @@ class ContinuationExponential(torch.optim.lr_scheduler.LRScheduler):
         return [rate for _ in self.optimizer.param_groups]
 
 
-def mace_validation_loss(metrics):
+def ef_validation_loss(metrics):
     """能量按帧及原子数归一化，力按所有笛卡尔分量归一化。"""
     value = metrics["rmse_e_per_atom"] ** 2 + 100.0 * metrics["rmse_f"] ** 2
     if not math.isfinite(value):
@@ -70,8 +75,19 @@ def mace_validation_loss(metrics):
     return value
 
 
+def resolve_validation_schedule(info):
+    """识别公开调度键和历史键，防止同时配置两套调度。"""
+    if SCHEDULE_KEY in info and LEGACY_SCHEDULE_KEY in info:
+        raise ValueError(f"Specify only {SCHEDULE_KEY} or {LEGACY_SCHEDULE_KEY}")
+    key = LEGACY_SCHEDULE_KEY if LEGACY_SCHEDULE_KEY in info else SCHEDULE_KEY
+    settings = info.get(key)
+    if settings is not None and not isinstance(settings, dict):
+        raise TypeError(f"{key} must be an object")
+    return key, settings
+
+
 def install_native_schedule_patch():
-    """仅对 model.info.native_mace_schedule 显式启用的单卡模型生效。"""
+    """仅对显式启用 E/F 验证调度的单卡模型生效。"""
     global _INSTALLED
     if _INSTALLED:
         return
@@ -85,20 +101,33 @@ def install_native_schedule_patch():
 
     def initialize(self, config, *args, **kwargs):
         model = config["model"]
-        settings = model.get("info", {}).get("native_mace_schedule")
-        eligible = model.get("type") in {"dpa4_les", "dp_lr_dpa4c_readout"} or (
+        info = model.get("info", {})
+        if info.get("dpa4c_alpha_supervision") is not None:
+            raise ValueError(
+                "dpa4c_alpha_supervision has been retired. "
+                "Use dpa4_polar for supervised polarizability training."
+            )
+        schedule_key, settings = resolve_validation_schedule(info)
+        self._les_schedule_legacy = schedule_key == LEGACY_SCHEDULE_KEY
+        eligible = model.get("type") in {
+            MODEL_TYPE,
+            DPA4C_MODEL_TYPE,
+            LEGACY_DPA4C_MODEL_TYPE,
+        } or (
             model.get("type", "standard") in {"dpa4", "standard"}
             and model.get("descriptor", {}).get("type") == "dpa4"
         )
-        self._les_mace_settings = settings if eligible else None
-        if self._les_mace_settings is not None:
+        if settings is not None and not eligible:
+            raise ValueError(f"{schedule_key} requires a supported DPA4 or DPA4C model")
+        self._les_schedule_settings = settings
+        if self._les_schedule_settings is not None:
             training = config["training"]
             if int(training.get("zero_stage", 0)) != 0:
-                raise ValueError("native_mace_schedule requires zero_stage=0")
+                raise ValueError("ef_validation_schedule requires zero_stage=0")
             if not training.get("enable_ema", False):
-                raise ValueError("native_mace_schedule requires enable_ema=true")
+                raise ValueError("ef_validation_schedule requires enable_ema=true")
             if config.get("optimizer", {}).get("type", "Adam") != "Adam":
-                raise ValueError("native_mace_schedule requires optimizer.type=Adam")
+                raise ValueError("ef_validation_schedule requires optimizer.type=Adam")
             loss = config["loss"]
             expected = {
                 "start_pref_e": 1,
@@ -109,18 +138,23 @@ def install_native_schedule_patch():
             }
             if any(loss.get(k) != v for k, v in expected.items()):
                 raise ValueError(
-                    f"native_mace_schedule requires loss settings {expected}"
+                    f"ef_validation_schedule requires loss settings {expected}"
                 )
         original_init(self, config, *args, **kwargs)
-        if self._les_mace_settings is None:
+        if self._les_schedule_settings is None:
             return
         if self.world_size != 1:
-            raise ValueError("native_mace_schedule currently supports one GPU/process")
+            raise ValueError(
+                "ef_validation_schedule currently supports one GPU/process"
+            )
         validator = self.ema_full_validator
         if validator is None or not validator.enabled:
-            raise ValueError("native_mace_schedule requires EMA full validation")
-        state = self._unwrapped.train_infos.setdefault(STATE_KEY, {})
-        decay = self._les_mace_settings.get("continuation_decay")
+            raise ValueError("ef_validation_schedule requires EMA full validation")
+        train_infos = self._unwrapped.train_infos
+        state_key = LEGACY_STATE_KEY if self._les_schedule_legacy else STATE_KEY
+        other_key = STATE_KEY if self._les_schedule_legacy else LEGACY_STATE_KEY
+        state = train_infos.setdefault(state_key, train_infos.pop(other_key, {}))
+        decay = self._les_schedule_settings.get("continuation_decay")
         if decay is None:
             if state.get("scheduler_type", "plateau") != "plateau":
                 raise ValueError("An exponential restart requires continuation_decay")
@@ -144,22 +178,23 @@ def install_native_schedule_patch():
             )
             state["scheduler_type"] = "exponential"
             state["continuation_decay"] = dict(decay)
-            self._unwrapped.model_params.setdefault("info", {})[
-                "native_mace_schedule"
-            ] = dict(self._les_mace_settings)
+        checkpoint_info = self._unwrapped.model_params.setdefault("info", {})
+        checkpoint_info.pop(SCHEDULE_KEY, None)
+        checkpoint_info.pop(LEGACY_SCHEDULE_KEY, None)
+        checkpoint_info[schedule_key] = dict(self._les_schedule_settings)
         state["scheduler"] = self.scheduler.state_dict()
-        self._les_mace_state = state
-        self._les_mace_observer = None
-        observer = self._les_mace_settings.get("observer")
+        self._les_schedule_state = state
+        self._les_schedule_observer = None
+        observer = self._les_schedule_settings.get("observer")
         if observer is not None:
             module_name, factory_name = observer["factory"].split(":", 1)
             factory = getattr(importlib.import_module(module_name), factory_name)
-            self._les_mace_observer = factory(observer["config"], model["type_map"])
+            self._les_schedule_observer = factory(observer["config"], model["type_map"])
         evaluate = validator.evaluate_all_systems
 
         def capture_metrics(_validator):
             metrics = evaluate()
-            _validator._les_mace_metrics = metrics
+            _validator._les_schedule_metrics = metrics
             return metrics
 
         validator.evaluate_all_systems = MethodType(capture_metrics, validator)
@@ -177,7 +212,7 @@ def install_native_schedule_patch():
 
         self.model_ema.update = MethodType(update_ema, self.model_ema)
         log.info(
-            "DPA4-LES native MACE schedule: Adam AMSGrad, beta=(0.9,0.999), "
+            "DPA4(C) E/F validation schedule: Adam AMSGrad, beta=(0.9,0.999), "
             "lr=%g, scheduler=%s, EMA=0.99 with torch_ema warm start",
             self.optimizer.param_groups[0]["lr"],
             "plateau factor=0.8/patience=50" if decay is None else dict(decay),
@@ -188,7 +223,7 @@ def install_native_schedule_patch():
         )
 
     def create_optimizer(self, optimizer_class, **kwargs):
-        if self._les_mace_settings is None:
+        if self._les_schedule_settings is None:
             return original_optimizer(self, optimizer_class, **kwargs)
         decay, no_decay = [], []
         decay_names = []
@@ -221,16 +256,16 @@ def install_native_schedule_patch():
         original_validate(
             self, step=step, display_step=display_step, learning_rate=learning_rate
         )
-        if self._les_mace_settings is None:
+        if self._les_schedule_settings is None:
             return
         validator = self.ema_full_validator
         if not validator.should_run(display_step):
             return
-        state = self._les_mace_state
+        state = self._les_schedule_state
         if display_step <= int(state.get("last_validation_step", -1)):
             return
-        metrics = validator._les_mace_metrics
-        value = mace_validation_loss(metrics)
+        metrics = validator._les_schedule_metrics
+        value = ef_validation_loss(metrics)
         if isinstance(self.scheduler, ValidationPlateau):
             self.scheduler.step(value)
         state["last_validation_step"] = display_step
@@ -238,9 +273,10 @@ def install_native_schedule_patch():
         best = value < float(state.get("best_loss", math.inf))
         if best:
             state.update(best_loss=value, best_step=display_step)
-            self._save_full_validation_ema_checkpoint(
-                Path("best_mace_ema.pt"), step=display_step
+            filename = (
+                "best_mace_ema.pt" if self._les_schedule_legacy else "best_ef_ema.pt"
             )
+            self._save_full_validation_ema_checkpoint(Path(filename), step=display_step)
         row = {
             "step": display_step,
             "epoch_equivalent": display_step / validator.validation_freq,
@@ -249,27 +285,30 @@ def install_native_schedule_patch():
             "best": best,
             **metrics,
         }
-        decay = self._les_mace_settings.get("continuation_decay")
+        decay = self._les_schedule_settings.get("continuation_decay")
         if decay is not None:
             row["continuation_step"] = display_step - int(decay["start_step"])
             row["continuation_epoch_equivalent"] = (
                 row["continuation_step"] / validator.validation_freq
             )
-        with Path("mace_schedule.jsonl").open("a") as stream:
+        filename = (
+            "mace_schedule.jsonl" if self._les_schedule_legacy else "ef_schedule.jsonl"
+        )
+        with Path(filename).open("a") as stream:
             stream.write(json.dumps(row, allow_nan=False) + "\n")
 
-        if self._les_mace_observer is not None:
+        if self._les_schedule_observer is not None:
             with validator.model_eval_context():
-                self._les_mace_observer(self.model, row["epoch_equivalent"])
+                self._les_schedule_observer(self.model, row["epoch_equivalent"])
 
     def learning_rate(self, step):
-        if getattr(self, "_les_mace_state", None) is not None:
+        if getattr(self, "_les_schedule_state", None) is not None:
             return float(self.scheduler.get_last_lr()[0])
         return original_learning_rate(self, step)
 
     def write(self, *args, **kwargs):
-        if getattr(self, "_les_mace_state", None) is not None:
-            self._les_mace_state["scheduler"] = self.scheduler.state_dict()
+        if getattr(self, "_les_schedule_state", None) is not None:
+            self._les_schedule_state["scheduler"] = self.scheduler.state_dict()
         return original_write(self, *args, **kwargs)
 
     Trainer.__init__ = initialize

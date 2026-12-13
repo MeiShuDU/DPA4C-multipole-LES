@@ -263,6 +263,9 @@ def test_dp_lr_dpa4c_readout_schema_forward_and_round_trip(architecture):
         "learning_rate": {"type": "exp", "start_lr": 1e-3},
     }
     normalized = normalize(update_deepmd_input(data, warning=False))["model"]
+    assert normalized["type"] == "dpa4c_les"
+    legacy = get_model(model_config)
+    assert legacy.serialize()["type"] == "dpa4c_les"
     model = get_model(normalized).eval()
     assert isinstance(model, BaseModel)
 
@@ -282,7 +285,13 @@ def test_dp_lr_dpa4c_readout_schema_forward_and_round_trip(architecture):
         )
     )
 
-    restored = BaseModel.deserialize(model.serialize())
+    serialized = model.serialize()
+    assert serialized["type"] == "dpa4c_les"
+    restored = BaseModel.deserialize(serialized)
+    legacy_restored = BaseModel.deserialize(
+        {**serialized, "type": "dp_lr_dpa4c_readout"}
+    )
+    assert type(legacy_restored) is type(restored)
     restored.load_state_dict(model.state_dict())
     restored.eval()
     restored_output = restored(coord, atype, box=cell)

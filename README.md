@@ -1,11 +1,11 @@
 # DPA4-LES Plugin
 
-This separately installable plugin registers `model.type: "dpa4_les"` and `model.type: "dp_lr_dpa4c_readout"` in DeePMD-kit 3.2.0's experimental PyTorch backend.
+This separately installable plugin registers `model.type: "dpa4_les"` and `model.type: "dpa4c_les"` in DeePMD-kit 3.2.0's experimental PyTorch backend.
 It combines native DPA4/DPA4C descriptors with geometry-dependent latent multipoles and the pinned LES electrostatics kernel.
 The charge fitting, total-charge projection, model base, schema, full-forward ASE loader, and nvalchemi integration are maintained in this repository.
 The `deepmd.pt_expt` entry point loads the plugin automatically.
 There is no runtime import or installation requirement for the legacy `deepmd-lr` package.
-The established `dp_lr_dpa4c_readout` model type string is retained for existing inputs and checkpoints; it does not indicate a runtime dependency.
+The historical `dp_lr_dpa4c_readout` name remains an alias for existing inputs and checkpoints.
 The multipole backend calls the pinned `les.module.ewald.Ewald` implementation directly, including charge, dipole, and quadrupole cross interactions.
 The native tensor and explicit `l=2` heads install their feature interface through this plugin at runtime and require no edits to DeePMD-kit source files.
 `patches/dpa4-vector-basis.patch` is a historical diff and must not be applied.
@@ -35,35 +35,22 @@ The plugin's `deepmd.pt_expt` entry point registers model types and training int
 No `PYTHONPATH` setting or manual import is required for normal DeePMD usage.
 Removing the plugin installation removes the model registration.
 
-## Established inputs
+## Training examples
 
-The only inputs this plugin treats as established are the eight `*.json` files
-in `examples/`. They are byte-for-byte copies of the four perchlorate campaign
-arms and their smoke variants, so each one is a configuration that was actually
-built and run. The other files in `examples/` are nvalchemi runner scripts, not
-training inputs:
+The eight JSON templates in `examples/` are based on the perchlorate training and smoke configurations.
 
 | File | Model | Role |
 | --- | --- | --- |
 | `dpa4_les_linear_readout.json` | `dpa4_les` | Primary DPA4 arm; drives the production MD |
 | `dpa4_les_linear_readout_smoke.json` | `dpa4_les` | Two-step variant of the same architecture |
-| `dpa4c_les_cg_readout.json` | `dp_lr_dpa4c_readout` | DPA4C descriptor with the `cg_mlp` readout |
-| `dpa4c_les_cg_readout_smoke.json` | `dp_lr_dpa4c_readout` | Two-step variant of the CG arm |
-| `dpa4c_les_multipole_readout.json` | `dp_lr_dpa4c_readout` | Same model, default `scalar_gated` readout |
-| `dpa4c_les_multipole_readout_smoke.json` | `dp_lr_dpa4c_readout` | Two-step variant of the scalar-gated arm |
+| `dpa4c_les_cg_readout.json` | `dpa4c_les` | DPA4C descriptor with the `cg_mlp` readout |
+| `dpa4c_les_cg_readout_smoke.json` | `dpa4c_les` | Two-step variant of the CG arm |
+| `dpa4c_les_multipole_readout.json` | `dpa4c_les` | Same model, default `scalar_gated` readout |
+| `dpa4c_les_multipole_readout_smoke.json` | `dpa4c_les` | Two-step variant of the scalar-gated arm |
 | `dpa4_polar_bypass.json` | `dpa4_polar` | Standalone polarizability model, no energy head |
 | `dpa4_polar_bypass_smoke.json` | `dpa4_polar` | Twenty-step smoke of the polar arm |
 
-`examples/README.md` records the campaign `input.json` each file was copied
-from, the full SHA-256 of every copy, the settings the four arms share, and what
-distinguishes the smoke variants. The dataset paths inside them are absolute
-perchlorate cluster paths, so they are records of what was run rather than
-portable starting configs; copy one and change the copy instead of editing it.
-
-Everything else in this README, including the schema snippets for the scalar
-backends, the native tensor heads, and the `explicit_l2` polarizability
-representation, documents supported configuration space. Those variants are
-covered by the regression suite but do not have a shipped established input.
+See [the example guide](examples/README.md) for dataset layout and the optional E/F validation schedule.
 
 ```bash
 dp --pt-expt train examples/dpa4_les_linear_readout.json
@@ -248,7 +235,7 @@ Here `dipole` means the on-site permanent plus induced contribution and excludes
 
 ## DPA4C Equivariant Readout
 
-The opt-in `dp_lr_dpa4c_readout` model type exposes intrinsic dipoles and polarizability tensors from the DPA4C descriptor's scalar, l=1, and l=2 features.
+The opt-in `dpa4c_les` model type exposes intrinsic dipoles and polarizability tensors from the DPA4C descriptor's scalar, l=1, and l=2 features.
 It is registered by this package's `deepmd.pt_expt` entry point and can be selected through the regular DeePMD input JSON schema.
 The installed DeePMD-kit 3.2.0 command uses `--pt-expt` with a hyphen:
 
@@ -256,12 +243,12 @@ The installed DeePMD-kit 3.2.0 command uses `--pt-expt` with a hyphen:
 dp --pt-expt train input.json
 ```
 
-Use `model.type: "dp_lr_dpa4c_readout"`, `model.descriptor.type: "dpa4c"`, and set `model.descriptor.lmax` to at least 2.
+Use `model.type: "dpa4c_les"`, `model.descriptor.type: "dpa4c"`, and set `model.descriptor.lmax` to at least 2.
 The optional `model.dpa4c_readout` object accepts `enabled`, `neuron`, `precision`, `dipole_scale`, and `polarizability_scale`.
 The eager model output includes `atomic_intrinsic_dipole`, `intrinsic_dipole`, `atomic_polarizability`, and `polarizability`.
 The model passes its intrinsic dipoles and polarizabilities to the multipole LES kernel, so the permanent-dipole and induced-response energies contribute to the predicted total energy.
 Energy and force losses therefore train the charge, dipole, alpha, and shared descriptor parameters through the LES energy graph without requiring dipole or alpha labels.
-The alpha head is still an unconstrained symmetric tensor unless a separate positive-definite transform is implemented for this readout.
+The alpha head is an unconstrained symmetric tensor.
 Additional outputs make aggregation explicit:
 
 | Output | Shape | Meaning |
@@ -297,7 +284,7 @@ The Python API is `call_graph_with_moments(descriptor, graph, atype, ...)` follo
 See `tests/test_dpa4c_readout.py` for a one-pass descriptor example and rotational-covariance checks.
 Compressed DPA4C evaluation is rejected for tensor properties because the current compressed CUDA operator returns invariant features only.
 The default energy-only compressed path remains unchanged.
-The descriptor/readout API is also available through the opt-in `dp_lr_dpa4c_readout` model type documented below.
+The descriptor/readout API is also available through the opt-in `dpa4c_les` model type documented below.
 The existing eager ASE and checkpoint paths for the `dpa4_les` model remain supported.
 The staged freeze switch is `model.alpha_fitting.requires_grad_(False)` together with `model.set_induction_enabled(False)`; reverse both operations for the response stage.
 Checkpoint model configuration and portable serialization retain the induction switch and tensor architecture, while an external stage driver remains responsible for restoring parameter freeze policy.

@@ -52,8 +52,9 @@ assert not any(
 )
 assert BaseModel.get_class_by_type("dpa4_les") is DPA4LESModel
 assert BaseModel.get_class_by_type("dp_lr_dpa4c_readout") is DPA4CReadoutModel
+assert BaseModel.get_class_by_type("dpa4c_les") is DPA4CReadoutModel
 assert model_args_plugin.get_argument("dpa4_les") is not None
-assert model_args_plugin.get_argument("dp_lr_dpa4c_readout") is not None
+assert model_args_plugin.get_argument("dpa4c_les") is not None
 """
     # Keep the subprocess completely fresh so Python's module cache cannot hide
     # accidental dependency imports.

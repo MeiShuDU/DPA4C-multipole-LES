@@ -4,7 +4,7 @@
 
 This document specifies the opt-in two-block DPA4C-LES multipole readout.
 The implementation is available as `architecture: "cg_mlp"` in the
-`dp_lr_dpa4c_readout` model type; the scalar-gated readout remains the default.
+`dpa4c_les` model type; the scalar-gated readout remains the default.
 
 The target is to consume the shallow DPA4C `l=1` and `l=2` angular moments,
 run them through two equivariant tensor-product feed-forward blocks with
@@ -14,7 +14,7 @@ are passed to the existing multipole LES energy path so energy/force
 supervision can train the readout end to end.
 
 The initial implementation should target the existing DPA4C-LES model path
-(`dp_lr_dpa4c_readout`). The same readout design can later be adapted to
+(`dpa4c_les`). The same readout design can later be adapted to
 native DPA4 features, but DPA4 and DPA4C feature conventions and parity
 behavior must not be assumed identical.
 
