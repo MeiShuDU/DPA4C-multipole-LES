@@ -262,6 +262,13 @@ def dpa4c_readout_model_args() -> Argument:
             Argument("precision", str, optional=True, default="float64"),
             Argument("dipole_scale", float, optional=True, default=1.0),
             Argument("polarizability_scale", float, optional=True, default=1.0),
+            Argument(
+                "polarizability_types",
+                list[str],
+                optional=True,
+                default=None,
+                doc="只允许指定元素拥有原子极化率，其余元素张量置零。",
+            ),
         ],
         optional=True,
         default={},

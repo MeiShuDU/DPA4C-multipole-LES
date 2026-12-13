@@ -138,6 +138,7 @@ class DPA4CReadoutModel(LongRangeEnergyModel):
         precision = readout_config.pop("precision", "float64")
         dipole_scale = readout_config.pop("dipole_scale", 1.0)
         alpha_scale = readout_config.pop("polarizability_scale", 1.0)
+        alpha_types = readout_config.pop("polarizability_types", None)
         if readout_config:
             raise ValueError(f"Unknown dpa4c_readout keys: {sorted(readout_config)}")
         if tensor_product_layers != 2:
@@ -151,6 +152,22 @@ class DPA4CReadoutModel(LongRangeEnergyModel):
             )
         if not isinstance(isotropic_bias, bool):
             raise TypeError("dpa4c_readout.isotropic_bias must be a boolean")
+        if alpha_types is not None:
+            if (
+                not isinstance(alpha_types, list)
+                or not alpha_types
+                or any(not isinstance(name, str) for name in alpha_types)
+                or len(set(alpha_types)) != len(alpha_types)
+            ):
+                raise ValueError(
+                    "dpa4c_readout.polarizability_types must be a nonempty list "
+                    "of unique element names"
+                )
+            unknown_types = set(alpha_types) - set(model.get_type_map())
+            if unknown_types:
+                raise ValueError(
+                    f"Unknown polarizability types: {sorted(unknown_types)}"
+                )
         for name, scale in (
             ("dipole_scale", dipole_scale),
             ("polarizability_scale", alpha_scale),
@@ -202,6 +219,7 @@ class DPA4CReadoutModel(LongRangeEnergyModel):
             "precision": precision,
             "dipole_scale": float(dipole_scale),
             "polarizability_scale": float(alpha_scale),
+            "polarizability_types": alpha_types,
         }
         model.induction_enabled = data.get("long_range", {}).get(
             "induction_enabled", True
@@ -252,7 +270,19 @@ class DPA4CReadoutModel(LongRangeEnergyModel):
             alpha.reshape(nf, nloc, 3, 3)
             * self.dpa4c_readout_config["polarizability_scale"]
         )
+        alpha = self._mask_polarizability(alpha, atype)
         return {"polar": alpha, "global_polar": alpha.sum(dim=1)}
+
+    def _mask_polarizability(self, alpha, atype):
+        """在 LES 诱导计算和性质输出前将指定物种之外的极化率置零。"""
+        selected = self.dpa4c_readout_config.get("polarizability_types")
+        if selected is None:
+            return alpha
+        type_map = self.get_type_map()
+        allowed = torch.zeros_like(atype, dtype=torch.bool)
+        for element in selected:
+            allowed |= atype == type_map.index(element)
+        return alpha * allowed[..., None, None]
 
     def _get_compressed_moment_table(self):
         """Return the ephemeral radial feature table for this frozen descriptor."""
@@ -338,6 +368,7 @@ class DPA4CReadoutModel(LongRangeEnergyModel):
         u = u * self.dpa4c_readout_config["dipole_scale"]
         alpha = tensor_output["polarizability"].reshape(nf, nloc, 3, 3)
         alpha = alpha * self.dpa4c_readout_config["polarizability_scale"]
+        alpha = self._mask_polarizability(alpha, atype)
         count = nloc if n_owned is None else n_owned
         return {
             "raw_charge": raw[:, :count],
@@ -482,6 +513,9 @@ class DPA4CReadoutModel(LongRangeEnergyModel):
         output["atomic_polarizability"] = (
             polarizability * self.dpa4c_readout_config["polarizability_scale"]
         )
+        output["atomic_polarizability"] = self._mask_polarizability(
+            output["atomic_polarizability"], atype
+        )
         output["polarizability"] = output["atomic_polarizability"].sum(dim=1)
         return output
 
@@ -550,6 +584,17 @@ class DPA4CReadoutModel(LongRangeEnergyModel):
             long_range_config.get("charge_filter")
         )
         descriptor = model.atomic_model.descriptor
+        alpha_types = readout_config.get("polarizability_types")
+        if alpha_types is not None:
+            type_map = model.get_type_map()
+            if (
+                not isinstance(alpha_types, list)
+                or not alpha_types
+                or any(not isinstance(name, str) for name in alpha_types)
+                or len(set(alpha_types)) != len(alpha_types)
+                or set(alpha_types) - set(type_map)
+            ):
+                raise ValueError("Serialized polarizability_types are invalid")
         if readout_config.get("enabled", True):
             architecture = readout_config.get("architecture", "scalar_gated")
             common = {

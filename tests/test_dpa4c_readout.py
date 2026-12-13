@@ -443,3 +443,64 @@ def test_ase_full_les_energy_force_stress_and_md(architecture):
             model.set_long_range(change)
     model.set_long_range({"dl": 1.8})
     assert model.long_range_energy.kernel.dl == 1.8
+
+
+def test_polarizability_species_mask_applies_to_les_and_round_trip():
+    config = {
+        "type": "dpa4c_les",
+        "type_map": ["O", "H"],
+        "descriptor": {
+            "type": "dpa4c",
+            "rcut": 4.0,
+            "channels": 8,
+            "lmax": 2,
+            "n_radial": 4,
+            "precision": "float64",
+            "seed": 5,
+        },
+        "fitting_net": {"type": "ener", "neuron": [8], "precision": "float64"},
+        "long_range": {
+            "charge_net": {"neuron": [8, 4], "precision": "float64"},
+            "reciprocal": {"method": "les", "boundary": "periodic"},
+        },
+        "dpa4c_readout": {"polarizability_types": ["O"], "neuron": [8]},
+    }
+    model = get_model(config).eval()
+    coord, atype, cell = frame()
+    constrained = model(coord, atype, box=cell)
+    allowed = atype == model.get_type_map().index("O")
+    assert constrained["atomic_polarizability"][~allowed].count_nonzero() == 0
+    assert constrained["atomic_polarizability"][allowed].norm() > 0
+    torch.testing.assert_close(
+        constrained["polarizability"], constrained["atomic_polarizability"].sum(1)
+    )
+
+    captured = {}
+
+    def retain_alpha(_, args, kwargs):
+        captured["alpha"] = kwargs["alpha"].detach().clone()
+
+    hook = model.long_range_energy.register_forward_pre_hook(
+        retain_alpha, with_kwargs=True
+    )
+    try:
+        model(coord, atype, box=cell)
+    finally:
+        hook.remove()
+    assert captured["alpha"][~allowed].count_nonzero() == 0
+    restored = BaseModel.deserialize(model.serialize())
+    restored.load_state_dict(model.state_dict(), strict=True)
+    restored.eval()
+    actual = restored(coord, atype, box=cell)
+    torch.testing.assert_close(
+        actual["atomic_polarizability"], constrained["atomic_polarizability"]
+    )
+    alpha_only = restored.forward_polarizability(
+        coord, atype, box=cell, neighbor_method="dense"
+    )
+    torch.testing.assert_close(alpha_only["polar"], actual["atomic_polarizability"])
+
+    invalid = dict(config)
+    invalid["dpa4c_readout"] = {"polarizability_types": ["Al"]}
+    with pytest.raises(ValueError, match="Unknown polarizability types"):
+        get_model(invalid)

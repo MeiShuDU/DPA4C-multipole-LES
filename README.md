@@ -249,6 +249,8 @@ The eager model output includes `atomic_intrinsic_dipole`, `intrinsic_dipole`, `
 The model passes its intrinsic dipoles and polarizabilities to the multipole LES kernel, so the permanent-dipole and induced-response energies contribute to the predicted total energy.
 Energy and force losses therefore train the charge, dipole, alpha, and shared descriptor parameters through the LES energy graph without requiring dipole or alpha labels.
 The alpha head is an unconstrained symmetric tensor.
+Set `model.dpa4c_readout.polarizability_types` to a list of species from `type_map`, such as `["Al", "O"]`, to zero the atomic polarizability of other species before LES induction and property output.
+Omitting the option allows all species to contribute.
 Additional outputs make aggregation explicit:
 
 | Output | Shape | Meaning |
