@@ -49,3 +49,13 @@ integrator, optimizer, setup, thermodynamics, and Born-response source files
 retain their original SPDX-License-Identifier: MIT headers. Imports now resolve
 to DPA4C-LES-maintained model/electrostatics helpers; changes are maintained
 here and tested against the DPA4(C)-LES runtime.
+
+The DPA4C angular-moment radial-table and Triton interpolation/reduction
+adaptations are derived from AM3GroupHub/deepmd-lr at revision
+272e63ba6b97b98ad5943fffc4051f9d322ab4e2, under the MIT License:
+
+- deepmd_dpa4_les/_runtime/dpa4c_moments.py
+- deepmd_dpa4_les/_runtime/dpa4c_moment_kernel.py
+
+The table construction, cache lifecycle, DPA4C-LES feature wiring, compression
+eligibility checks, and tests in this repository are maintained independently.

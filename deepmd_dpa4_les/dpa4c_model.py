@@ -30,6 +30,10 @@ from deepmd_dpa4_les._runtime.lr_model import (
 
 from . import DPA4C_MODEL_TYPE as MODEL_TYPE
 from . import LEGACY_DPA4C_MODEL_TYPE
+from ._runtime.dpa4c_moments import (
+    DEFAULT_RADIAL_TABLE_STRIDE,
+    DPA4CMomentTable,
+)
 from .dpa4c_readout import (
     DPA4CCGEquivariantReadout,
     DPA4CEquivariantReadout,
@@ -40,6 +44,7 @@ from .dpa4c_readout import (
     parse_hidden_irreps,
 )
 from .multipole import LESMultipoleEnergy
+
 
 @BaseModel.register(MODEL_TYPE)
 @BaseModel.register(LEGACY_DPA4C_MODEL_TYPE)
@@ -109,8 +114,8 @@ class DPA4CReadoutModel(LongRangeEnergyModel):
         descriptor = model.atomic_model.descriptor
         if not isinstance(descriptor, DescrptDPA4C):
             raise TypeError(f"{MODEL_TYPE} requires a DPA4C descriptor instance")
-        if getattr(descriptor, "compress", False):
-            raise ValueError("dpa4c_readout is not available with compression")
+        # Compression is opt-in at inference; the radial moment table is
+        # constructed lazily after enable_compression, not during training.
         if descriptor.lmax < 2 or len(descriptor.degree_channels) < 3:
             raise ValueError("dpa4c_readout requires descriptor lmax >= 2")
         enabled = readout_config.pop("enabled", True)
@@ -175,6 +180,8 @@ class DPA4CReadoutModel(LongRangeEnergyModel):
             else:
                 readout_kwargs["hidden"] = hidden
             model.dpa4c_readout = readout_type(**readout_kwargs)
+        model._compressed_moment_table = None
+        model._compressed_moment_table_stride = DEFAULT_RADIAL_TABLE_STRIDE
         model.dpa4c_readout_config = {
             "enabled": enabled,
             "architecture": architecture,
@@ -205,7 +212,7 @@ class DPA4CReadoutModel(LongRangeEnergyModel):
     @torch.no_grad()
     def forward_polarizability(self, coord, atype, box=None, *, neighbor_method="auto"):
         """独立 alpha 推理：主干与张量读出，不调用 E/F、charge 或 LES。"""
-        from deepmd_lr.neighbors import build_neighbor_graph_fast
+        from deepmd_dpa4_les._runtime.neighbors import build_neighbor_graph_fast
 
         if self.training:
             raise RuntimeError("forward_polarizability is an eval-only inference path")
@@ -224,10 +231,22 @@ class DPA4CReadoutModel(LongRangeEnergyModel):
         parameter = next(descriptor.parameters())
         positions = coord.reshape(nf, nloc, 3).to(dtype=parameter.dtype)
         cell = None if box is None else box.reshape(nf, 3, 3).to(dtype=parameter.dtype)
+        compressed = bool(getattr(descriptor, "compress", False))
         graph = build_neighbor_graph_fast(
-            positions, atype, cell, self.get_rcut(), method=neighbor_method
+            positions,
+            atype,
+            cell,
+            self.get_rcut(),
+            method=neighbor_method,
+            with_csr=compressed,
         )
-        features = call_graph_with_moments(descriptor, graph, atype.reshape(-1))
+        features = call_graph_with_moments(
+            descriptor,
+            graph,
+            atype.reshape(-1),
+            moment_table=(self._get_compressed_moment_table() if compressed else None),
+            condition=(self._compressed_charge_spin if compressed else None),
+        )
         alpha = self.dpa4c_readout(features, polarizability_only=True)["polarizability"]
         alpha = (
             alpha.reshape(nf, nloc, 3, 3)
@@ -235,10 +254,61 @@ class DPA4CReadoutModel(LongRangeEnergyModel):
         )
         return {"polar": alpha, "global_polar": alpha.sum(dim=1)}
 
+    def _get_compressed_moment_table(self):
+        """Return the ephemeral radial feature table for this frozen descriptor."""
+        descriptor = self.atomic_model.descriptor
+        if not getattr(descriptor, "compress", False):
+            raise RuntimeError("DPA4C moment tables are only used after compression")
+        table = getattr(self, "_compressed_moment_table", None)
+        if table is None or table.descriptor is not descriptor:
+            table = DPA4CMomentTable(
+                descriptor,
+                lmax=2,
+                radial_stride=self._compressed_moment_table_stride,
+            )
+            self._compressed_moment_table = table
+        table.ensure(self._compressed_charge_spin)
+        return table
+
+    def enable_compression(
+        self,
+        table_extrapolate: float = 5,
+        table_stride_1: float = 0.01,
+        table_stride_2: float = 0.1,
+        check_frequency: int = -1,
+        *,
+        charge_spin=None,
+    ) -> None:
+        """Compress the DPA4C backbone and pair it with the LES moment table."""
+        previous_table = getattr(self, "_compressed_moment_table", None)
+        previous_stride = getattr(
+            self, "_compressed_moment_table_stride", DEFAULT_RADIAL_TABLE_STRIDE
+        )
+        self._compressed_moment_table = None
+        self._compressed_moment_table_stride = float(table_stride_1)
+        try:
+            super().enable_compression(
+                table_extrapolate=table_extrapolate,
+                table_stride_1=table_stride_1,
+                table_stride_2=table_stride_2,
+                check_frequency=check_frequency,
+                charge_spin=charge_spin,
+            )
+        except BaseException:
+            self._compressed_moment_table = previous_table
+            self._compressed_moment_table_stride = previous_stride
+            raise
+
     @contextlib.contextmanager
     def local_long_range_capture(self):
         """Capture angular moments and SR features in the same graph pass."""
-        with capture_dpa4c_moments(self.atomic_model.descriptor) as moments:
+        descriptor = self.atomic_model.descriptor
+        compressed = bool(getattr(descriptor, "compress", False))
+        condition = self._compressed_charge_spin if compressed else None
+        table = self._get_compressed_moment_table() if compressed else None
+        with capture_dpa4c_moments(
+            descriptor, moment_table=table, condition=condition
+        ) as moments:
             with self._capturing_backbone() as captured:
                 yield captured
             captured["moments_capture"] = moments
@@ -284,7 +354,7 @@ class DPA4CReadoutModel(LongRangeEnergyModel):
             raise NotImplementedError("Per-atom LR virials are not defined")
         if shared is None:
             raise RuntimeError(
-                "DPA4C multipole LES requires the shared uncompressed descriptor path"
+                "DPA4C multipole LES requires the shared descriptor path"
             )
         descriptor = self.atomic_model.descriptor
         capture = active_dpa4c_capture(descriptor)
@@ -381,13 +451,16 @@ class DPA4CReadoutModel(LongRangeEnergyModel):
             return super().forward(*args, **kwargs)
 
         descriptor = self.atomic_model.descriptor
-        with capture_dpa4c_moments(descriptor) as moment_capture:
+        compressed = bool(getattr(descriptor, "compress", False))
+        table = self._get_compressed_moment_table() if compressed else None
+        condition = self._compressed_charge_spin if compressed else None
+        with capture_dpa4c_moments(
+            descriptor, moment_table=table, condition=condition
+        ) as moment_capture:
             output = super().forward(*args, **kwargs)
 
         if "scalar" not in moment_capture or "moments" not in moment_capture:
-            raise RuntimeError(
-                "DPA4C tensor readout requires the uncompressed graph descriptor path"
-            )
+            raise RuntimeError("DPA4C tensor readout failed to obtain its features")
         features = graph_features_from_capture(
             descriptor,
             moment_capture["scalar"],
@@ -511,6 +584,8 @@ class DPA4CReadoutModel(LongRangeEnergyModel):
         else:
             model.dpa4c_readout = None
         model.dpa4c_readout_config = readout_config
+        model._compressed_moment_table = None
+        model._compressed_moment_table_stride = DEFAULT_RADIAL_TABLE_STRIDE
         model.induction_enabled = long_range_config.get("induction_enabled", True)
         model.model_def_script = data.get("model_def_script")
         return model

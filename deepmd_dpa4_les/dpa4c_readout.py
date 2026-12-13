@@ -9,7 +9,9 @@ from dataclasses import dataclass
 from typing import Any
 
 import torch
-from deepmd.dpmodel.descriptor.dpa4c import DescrptDPA4C
+from deepmd.dpmodel.descriptor.dpa4c import DescrptDPA4C as DPA4CDP
+from deepmd.pt_expt.descriptor.dpa4c import DescrptDPA4C
+from deepmd.pt_expt.utils.env import GLOBAL_PT_FLOAT_PRECISION
 from torch import nn
 
 
@@ -34,7 +36,7 @@ def install_dpa4c_moment_capture() -> None:
     global _PATCHED
     if _PATCHED:
         return
-    original = DescrptDPA4C.aggregate_moments
+    original = DPA4CDP.aggregate_moments
     original_call_graph = DescrptDPA4C.call_graph
 
     def aggregate_moments(self, *args, **kwargs):
@@ -47,17 +49,30 @@ def install_dpa4c_moment_capture() -> None:
     aggregate_moments.__name__ = "aggregate_moments"
     aggregate_moments.__doc__ = original.__doc__
     aggregate_moments._dpa4c_capture_patch = True
-    DescrptDPA4C.aggregate_moments = aggregate_moments
+    DPA4CDP.aggregate_moments = aggregate_moments
 
     def call_graph(self, graph, atype, *args, **kwargs):
         result = original_call_graph(self, graph, atype, *args, **kwargs)
         state = _ACTIVE_CAPTURE.get()
-        if state is not None and state["descriptor"] is self and "scalar" not in state:
-            state["scalar"], state["rot_mat"], state["atype"] = (
-                result[0],
-                result[1],
-                atype,
-            )
+        if state is not None and state["descriptor"] is self:
+            if self.compress:
+                # 压缩算子沿用边的精度，拟合头仍使用常规描述符的全局接口精度。
+                result = result[0].to(GLOBAL_PT_FLOAT_PRECISION), result[1]
+            if "scalar" not in state:
+                state["scalar"], state["rot_mat"], state["atype"] = (
+                    result[0],
+                    result[1],
+                    atype,
+                )
+            if self.compress and "moments" not in state:
+                table = state.get("moment_table")
+                if table is None:
+                    raise RuntimeError(
+                        "compressed DPA4C readout requires its radial moment table"
+                    )
+                state["moments"] = table(
+                    graph, atype, condition=state.get("condition")
+                )
         return result
 
     call_graph.__name__ = "call_graph"
@@ -68,10 +83,19 @@ def install_dpa4c_moment_capture() -> None:
 
 
 @contextmanager
-def capture_dpa4c_moments(descriptor: DescrptDPA4C):
+def capture_dpa4c_moments(
+    descriptor: DescrptDPA4C,
+    *,
+    moment_table=None,
+    condition: tuple[float, float] | None = None,
+):
     """Capture raw moments from the next graph pass through ``descriptor``."""
     install_dpa4c_moment_capture()
-    state: dict[str, Any] = {"descriptor": descriptor}
+    state: dict[str, Any] = {
+        "descriptor": descriptor,
+        "moment_table": moment_table,
+        "condition": condition,
+    }
     token = _ACTIVE_CAPTURE.set(state)
     try:
         yield state
@@ -117,23 +141,22 @@ def call_graph_with_moments(
     graph: Any,
     atype: torch.Tensor,
     *args: Any,
+    moment_table=None,
+    condition: tuple[float, float] | None = None,
     **kwargs: Any,
 ) -> DPA4CGraphFeatures:
-    """Evaluate invariant and l=1/l=2 features in one uncompressed pass.
-
-    Tensor-property inference from a compressed descriptor is rejected because
-    the current compressed operator returns invariant features only.
-    """
-    if getattr(descriptor, "compress", False):
-        raise RuntimeError(
-            "DPA4C equivariant readout requires raw angular moments; "
-            "the compressed operator does not provide them"
-        )
+    """捕获描述符的标量特征和张量矩；压缩模式从径向表恢复张量矩。"""
     channels = tuple(int(width) for width in descriptor.degree_channels)
     if len(channels) < 3:
         raise ValueError("DPA4C dipole and polarizability require lmax >= 2")
+    if descriptor.compress and moment_table is None:
+        raise RuntimeError(
+            "compressed DPA4C equivariant readout requires a radial moment table"
+        )
 
-    with capture_dpa4c_moments(descriptor) as state:
+    with capture_dpa4c_moments(
+        descriptor, moment_table=moment_table, condition=condition
+    ) as state:
         scalar, rot_mat = descriptor.call_graph(graph, atype, *args, **kwargs)
     return graph_features_from_capture(descriptor, scalar, rot_mat, atype, state)
 

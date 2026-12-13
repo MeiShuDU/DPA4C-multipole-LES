@@ -282,7 +282,8 @@ The readout does not define unit conversion, dielectric scaling, target masking,
 
 The Python API is `call_graph_with_moments(descriptor, graph, atype, ...)` followed by `DPA4CEquivariantReadout(scalar_dim, l1_channels, l2_channels)(features)`.
 See `tests/test_dpa4c_readout.py` for a one-pass descriptor example and rotational-covariance checks.
-Compressed DPA4C evaluation is rejected for tensor properties because the current compressed CUDA operator returns invariant features only.
+The compressed CUDA operator returns the invariant features.
+The [inference-only multipole path](#inference-only-dpa4c-compressed-multipole-path) reconstructs the tensor moments from a separate table.
 The default energy-only compressed path remains unchanged.
 The descriptor/readout API is also available through the opt-in `dpa4c_les` model type documented below.
 The existing eager ASE and checkpoint paths for the `dpa4_les` model remain supported.
@@ -406,3 +407,16 @@ Upstream torch JIT deprecation and CPU-only Warp/Triton warnings do not prevent 
 ## Supervised DPA4 polar bypass
 
 See [DPA4_POLAR_BYPASS.md](DPA4_POLAR_BYPASS.md) for the standalone `dpa4_polar` model, native tensor-loss configuration and checkpoint inference.
+
+## Inference-only DPA4C compressed multipole path
+
+`DPA4CReadoutModel.enable_compression()` enables DeePMD-kit scalar descriptor compression and builds a lazy radial table for the `l=1` and `l=2` moments used by the LES readout.
+Each inference frame still evaluates the angular basis and reduces the interpolated contributions over neighbors.
+Load the existing checkpoint and call `.eval()` before enabling compression.
+The tables are derived from the loaded weights and are excluded from the checkpoint.
+
+Compression supports the scalar-gated and `cg_mlp` readouts.
+The radial moment table uses cubic Hermite interpolation and first-order Triton gradients on CUDA float32 when Triton is available.
+The moment table also has a PyTorch reference implementation.
+The compressed model requires a DeePMD-kit 3.2.0 build with the DPA4C CUDA compression operator, a supported channel/degree/radial-mode combination, a float32 descriptor and no pair type exclusions.
+The LES kernel still evaluates the multipole energy and force response.

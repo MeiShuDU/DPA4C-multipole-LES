@@ -212,7 +212,7 @@ def evaluate_multipole_partitioned(
             dtype,
             requires_grad=True,
             strain=strain,
-            with_csr=False,
+            with_csr=bool(getattr(model.atomic_model.descriptor, "compress", False)),
         )
         n_node, n_local = part.counts_on(home)
         with local_model.local_long_range_capture() as captured:
@@ -223,6 +223,11 @@ def evaluate_multipole_partitioned(
                 graph.edge_index,
                 graph.edge_vec,
                 graph.edge_mask,
+                destination_order=graph.destination_order,
+                destination_row_ptr=graph.destination_row_ptr,
+                source_order=graph.source_order,
+                source_row_ptr=graph.source_row_ptr,
+                destination_sorted=graph.destination_sorted,
                 charge_spin=condition,
             )
         if not captured or not captured["edge_vec"].requires_grad:
@@ -379,12 +384,6 @@ def install_nvalchemi_patch():
             ):
                 raise ValueError("自定义多极 BEC 选项仅用于 multipole LES")
             if is_multipole_les(model):
-                if kwargs.get("compress", False) or getattr(
-                    model.atomic_model.descriptor, "compress", False
-                ):
-                    raise NotImplementedError(
-                        "multipole readouts require uncompressed angular features"
-                    )
                 if kwargs.get("efield") is not None:
                     raise NotImplementedError(
                         "multipole MD external-field dynamics is not implemented"

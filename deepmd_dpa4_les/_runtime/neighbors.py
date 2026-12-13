@@ -64,6 +64,7 @@ def build_neighbor_graph_fast(
     rcut: float,
     *,
     method: str = "auto",
+    with_csr: bool = False,
 ):
     """Build a neighbour graph, choosing the backend by frame size.
 
@@ -93,5 +94,5 @@ def build_neighbor_graph_fast(
             build_neighbor_graph_nv,
         )
 
-        return build_neighbor_graph_nv(coord, atype, box, rcut)
-    return build_neighbor_graph(coord, atype, box, rcut)
+        return build_neighbor_graph_nv(coord, atype, box, rcut, with_csr=with_csr)
+    return build_neighbor_graph(coord, atype, box, rcut, with_csr=with_csr)
